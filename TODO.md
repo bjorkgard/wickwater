@@ -76,7 +76,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: the page stays responsive while the engine runs at top speed.
 - [x] **0.2.4** Render terrain in three.js with scanned ground, slopes and shorelines, and serve the scans from our own site.
       Done when: a hand-made test map matches the approved art direction.
-- [ ] **0.2.5** Render the river with visible flow direction.
+- [x] **0.2.5** Render the river with visible flow direction.
       Done when: upstream and downstream can be told apart at a glance.
 - [ ] **0.2.6** Add the camera: pan, zoom, rotate, edge limits and touch support.
       Done when: it works with mouse, trackpad and touch.

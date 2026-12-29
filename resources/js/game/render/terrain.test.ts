@@ -4,6 +4,7 @@ import { MAP_SIZES } from '../sim/map';
 import { testValley } from '../sim/test-valley';
 import { Ground } from './ground';
 import { buildSurroundings, kindsOf, landSquare, squaresOf } from './terrain';
+import { Water } from './water';
 
 const rest = () => Promise.resolve();
 
@@ -93,6 +94,7 @@ describe('the land around the map', () => {
             ground,
             await kindsOf(ground.map, rest),
             rest,
+            new Water(ground),
         );
         const inside = new Map(
             (await squareSides(ground)).flatMap((side) => [...side]),

@@ -4,6 +4,7 @@ import type { GameMap } from '../sim/map';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
 import { createTerrain, partsOf } from './terrain';
+import { Water } from './water';
 
 /** Meters from the eye to the river, and which way the eye lies from it. */
 const DISTANCE = 140;
@@ -45,7 +46,7 @@ export interface WorldView {
 export async function createWorldView(
     canvas: HTMLCanvasElement,
     map: GameMap,
-    { onProgress, onLost }: WorldViewOptions,
+    { calm, onProgress, onLost }: WorldViewOptions,
 ): Promise<WorldView> {
     let done = 0;
     let hasFailed = false;
@@ -69,6 +70,8 @@ export async function createWorldView(
 
     const scene = new Scene();
     const ground = new Ground(map);
+    const water = new Water(ground);
+    const stones = water.stoneMesh(files);
     let renderer: WebGLRenderer;
     let sun;
     let terrain;
@@ -82,7 +85,7 @@ export async function createWorldView(
                 back: 0.85,
                 map: 4096,
             }),
-            createTerrain(ground, files, rest, onPart),
+            createTerrain(ground, files, rest, onPart, water),
             files.ready(),
         ]);
         renderer = new WebGLRenderer({
@@ -97,7 +100,7 @@ export async function createWorldView(
         throw error;
     }
 
-    scene.add(...terrain);
+    scene.add(...terrain, stones);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     renderer.info.autoReset = false;
 
@@ -152,6 +155,11 @@ export async function createWorldView(
     renderer.setAnimationLoop((now) => {
         renderer.shadowMap.needsUpdate = stats.frames % 3 === 0;
         renderer.info.reset();
+
+        if (!calm) {
+            water.time.value = now / 1000;
+        }
+
         look.render();
         stats.frames++;
         stats.drawCalls = renderer.info.render.calls;
@@ -188,6 +196,10 @@ export async function createWorldView(
                 mesh.material.dispose();
             }
 
+            stones.geometry.dispose();
+            stones.material.dispose();
+            stones.dispose();
+            water.dispose();
             sun.dispose();
             files.dispose();
             look.dispose();

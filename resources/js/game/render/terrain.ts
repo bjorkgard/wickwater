@@ -1,10 +1,5 @@
-import {
-    BufferAttribute,
-    BufferGeometry,
-    Mesh,
-    MeshStandardMaterial,
-    Vector2,
-} from 'three';
+import { BufferAttribute, BufferGeometry, Mesh, Vector2 } from 'three';
+import type { MeshStandardMaterial } from 'three';
 import { neighbour, TERRAIN } from '../sim/map';
 import type { GameMap, MapSize } from '../sim/map';
 import {
@@ -18,6 +13,7 @@ import {
 import type { Ground } from './ground';
 import { color, surface } from './look.js';
 import type { Files } from './look.js';
+import { Water } from './water';
 
 export { DROP };
 
@@ -63,10 +59,10 @@ export async function createTerrain(
     files: Files,
     rest: Rest,
     onPart: () => void,
+    water = new Water(ground),
 ): Promise<LandMesh[]> {
     const meshes: LandMesh[] = [];
     const land = landMaterial(ground, files);
-    const water = waterMaterial();
     const kinds = await kindsOf(ground.map, rest);
     const add = (
         geometry: BufferGeometry,
@@ -80,16 +76,17 @@ export async function createTerrain(
     };
 
     for (const [column, row] of squaresOf(ground.map.size)) {
-        add(landSquare(ground, kinds, column, row), land, true);
-        add(waterSquare(ground, column, row), water);
+        const square = landSquare(ground, kinds, column, row);
+        add(square, land, true);
+        add(waterOver(water, square), water.material);
         onPart();
         await rest();
     }
 
-    const surroundings = await buildSurroundings(ground, kinds, rest);
+    const surroundings = await buildSurroundings(ground, kinds, rest, water);
     // Its triangles are too coarse to cast shadows on themselves without ripples.
     add(surroundings.land, land);
-    add(surroundings.water, water);
+    add(surroundings.water, water.material);
     onPart();
 
     return meshes;
@@ -198,6 +195,7 @@ export async function buildSurroundings(
     ground: Ground,
     kinds: Float32Array,
     rest: Rest,
+    water: Water,
 ): Promise<{ land: BufferGeometry; water: BufferGeometry }> {
     const { size } = ground.map;
     const last = (size - 1) * SPLIT;
@@ -266,88 +264,13 @@ export async function buildSurroundings(
     }
 
     const land = corners.geometry(new Uint32Array(index));
-    const levels = new Float32Array(corners.places);
-
-    for (let i = 0; i < corners.above.length; i++) {
-        levels[i * 3 + 1] -= corners.above[i] + DROP;
-    }
-
-    const { above } = corners;
-    const wet: number[] = [];
-
-    for (let i = 0; i < index.length; i += 3) {
-        const a = index[i];
-        const b = index[i + 1];
-        const c = index[i + 2];
-
-        if (Math.min(above[a], above[b], above[c]) < 1) {
-            wet.push(a, b, c);
-        }
-    }
-
     await rest();
 
-    return { land, water: flat(levels, wet) };
+    return { land, water: waterOver(water, land) };
 }
 
-/** A plain, still surface. */
-function waterSquare(
-    ground: Ground,
-    column: number,
-    row: number,
-): BufferGeometry {
-    const { size, height, water } = ground.map;
-    const [columns, rows] = extent(ground, column, row);
-    const levels: number[] = [];
-    const isNearWater: boolean[] = [];
-
-    for (let down = 0; down <= rows; down++) {
-        for (let along = 0; along <= columns; along++) {
-            const node = (row + down) * size + column + along;
-            const { x, z } = ground.position(node);
-            levels.push(x, water[node] / 10 - DROP, z);
-            isNearWater.push(
-                [0, 1, 2, 3, 4, 5, 6].some((direction) => {
-                    const other =
-                        direction === 0
-                            ? node
-                            : neighbour(size, node, direction);
-
-                    return other !== -1 && water[other] > height[other];
-                }),
-            );
-        }
-    }
-
-    const index = gridIndex(columns, rows, 1);
-    const wet: number[] = [];
-
-    for (let i = 0; i < index.length; i += 3) {
-        const triangle = [...index.subarray(i, i + 3)];
-
-        if (triangle.every((corner) => isNearWater[corner])) {
-            wet.push(...triangle);
-        }
-    }
-
-    return flat(new Float32Array(levels), wet);
-}
-
-function flat(places: Float32Array, index: number[]): BufferGeometry {
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(places, 3));
-    geometry.setAttribute(
-        'normal',
-        new BufferAttribute(
-            new Float32Array(places.length).map((_, i) =>
-                i % 3 === 1 ? 1 : 0,
-            ),
-            3,
-        ),
-    );
-    geometry.setIndex(index);
-
-    return geometry;
+function waterOver(water: Water, land: BufferGeometry): BufferGeometry {
+    return water.over(land.attributes.position.array, land.index!.array);
 }
 
 /** Node distances from the first node of a square to its last. */
@@ -582,20 +505,4 @@ function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
             }`,
         },
     });
-}
-
-function waterMaterial(): MeshStandardMaterial {
-    const material = new MeshStandardMaterial({
-        color: '#17302e',
-        roughness: 0.09,
-    });
-    // The camera pass reads this as how strongly a surface mirrors the scene.
-    material.onBeforeCompile = (shader) => {
-        shader.fragmentShader = shader.fragmentShader.replace(
-            '#include <opaque_fragment>',
-            '#include <opaque_fragment>\ngl_FragColor.a = .25;',
-        );
-    };
-
-    return material;
 }
