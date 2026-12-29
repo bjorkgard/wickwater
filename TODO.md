@@ -54,7 +54,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: the start page loads locally and the included tests pass.
 - [x] **0.1.2** Set up MySQL, Redis and an example environment file.
       Done when: migrations run on an empty database.
-- [ ] **0.1.3** Install Reverb and Echo.
+- [x] **0.1.3** Install Reverb and Echo.
       Done when: a test event sent by Laravel appears in an open browser.
 - [ ] **0.1.4** Set up tests and formatting: Pest, Vitest, Playwright, Pint, ESLint and TypeScript checks.
       Done when: one command runs everything and passes.
