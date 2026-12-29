@@ -1,0 +1,195 @@
+import { encode } from './map';
+import type { GameMap } from './map';
+import { createRng, nextRandom } from './random';
+import type { Rng } from './random';
+
+export const TICKS_PER_SECOND = 10;
+
+const PLAYERS = 4;
+const WIND_TICKS = 5 * TICKS_PER_SECOND;
+const WIND_DIRECTIONS = 16;
+const STRONGEST_WIND = 8;
+
+// The hash reads 32 bits of every number, so nothing larger may enter.
+const LIMIT_32_BIT = 0x100000000;
+
+// The place in this list is used for sorting and hashing. Add new ones at the end.
+const COMMAND_TYPES = ['mark'] as const;
+
+export interface Command {
+    /** The tick that applies it. */
+    tick: number;
+    player: number;
+    /** Orders the commands of one player within a tick. */
+    seq: number;
+    type: (typeof COMMAND_TYPES)[number];
+    node: number;
+}
+
+export interface Wind {
+    /** Where it blows, in sixteenths of a turn clockwise from east. */
+    direction: number;
+    /** 0 is calm, 8 is a storm. */
+    strength: number;
+}
+
+export interface Game {
+    /** How many ticks have run, which is also the number of the next one. */
+    tick: number;
+    rng: Rng;
+    wind: Wind;
+    /** The node each player has marked, or -1. */
+    marks: Int32Array<ArrayBuffer>;
+    map: GameMap;
+    /** Commands that wait for their tick, in the order they will be applied. */
+    queue: Command[];
+}
+
+export type Refusal =
+    | 'tick is not valid'
+    | 'tick has passed'
+    | 'player is unknown'
+    | 'seq is not valid'
+    | 'type is unknown'
+    | 'node is off the map';
+
+export function createGame(seed: number, map: GameMap): Game {
+    const rng = createRng(seed);
+
+    return {
+        tick: 0,
+        rng,
+        wind: {
+            direction: nextRandom(rng) % WIND_DIRECTIONS,
+            strength: nextRandom(rng) % (STRONGEST_WIND + 1),
+        },
+        marks: new Int32Array(PLAYERS).fill(-1),
+        map,
+        queue: [],
+    };
+}
+
+/** Returns why the command was refused, or null when it is accepted. */
+export function enqueue(game: Game, command: Command): Refusal | null {
+    const refusal = refusalOf(game, command);
+
+    if (refusal) {
+        return refusal;
+    }
+
+    const { tick, player, seq, type, node } = command;
+    const place = game.queue.findIndex((other) => compare(other, command) >= 0);
+
+    if (place === -1) {
+        game.queue.push({ tick, player, seq, type, node });
+    } else if (compare(game.queue[place], command) !== 0) {
+        game.queue.splice(place, 0, { tick, player, seq, type, node });
+    }
+
+    return null;
+}
+
+function refusalOf(game: Game, command: Command): Refusal | null {
+    const { tick, player, seq, type, node } = command;
+
+    if (!isWholeBelow(tick, LIMIT_32_BIT)) {
+        return 'tick is not valid';
+    }
+
+    if (tick < game.tick) {
+        return 'tick has passed';
+    }
+
+    if (!isWholeBelow(player, PLAYERS)) {
+        return 'player is unknown';
+    }
+
+    if (!isWholeBelow(seq, LIMIT_32_BIT)) {
+        return 'seq is not valid';
+    }
+
+    if (!COMMAND_TYPES.includes(type)) {
+        return 'type is unknown';
+    }
+
+    if (!isWholeBelow(node, game.map.size * game.map.size)) {
+        return 'node is off the map';
+    }
+
+    return null;
+}
+
+function isWholeBelow(value: number, limit: number): boolean {
+    return Number.isInteger(value) && value >= 0 && value < limit;
+}
+
+function compare(a: Command, b: Command): number {
+    return (
+        a.tick - b.tick ||
+        a.player - b.player ||
+        a.seq - b.seq ||
+        COMMAND_TYPES.indexOf(a.type) - COMMAND_TYPES.indexOf(b.type) ||
+        a.node - b.node
+    );
+}
+
+/** Runs exactly one tick. */
+export function step(game: Game): void {
+    while (game.queue[0]?.tick === game.tick) {
+        const { player, node } = game.queue.shift()!;
+        game.marks[player] = node;
+    }
+
+    game.tick++;
+
+    if (game.tick % WIND_TICKS === 0) {
+        turnWind(game);
+    }
+}
+
+/** Shifts direction and strength by at most one, so the wind never jumps. */
+function turnWind({ rng, wind }: Game): void {
+    const turn = (nextRandom(rng) % 3) - 1;
+    const change = (nextRandom(rng) % 3) - 1;
+
+    wind.direction =
+        (wind.direction + turn + WIND_DIRECTIONS) % WIND_DIRECTIONS;
+    wind.strength = Math.min(
+        Math.max(wind.strength + change, 0),
+        STRONGEST_WIND,
+    );
+}
+
+/** A 32-bit fingerprint (FNV-1a) of the whole state, waiting commands included. */
+export function hash(game: Game): number {
+    const { tick, rng, wind, marks, queue, map } = game;
+    let result = 0x811c9dc5;
+
+    const addByte = (byte: number) => {
+        result = Math.imul(result ^ byte, 0x01000193);
+    };
+    const add = (value: number) => {
+        for (let shift = 0; shift < 32; shift += 8) {
+            addByte((value >>> shift) & 255);
+        }
+    };
+
+    add(tick);
+    rng.forEach(add);
+    add(wind.direction);
+    add(wind.strength);
+    marks.forEach(add);
+    add(queue.length);
+
+    for (const command of queue) {
+        add(command.tick);
+        add(command.player);
+        add(command.seq);
+        add(COMMAND_TYPES.indexOf(command.type));
+        add(command.node);
+    }
+
+    encode(map).forEach(addByte);
+
+    return result >>> 0;
+}

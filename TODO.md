@@ -68,7 +68,7 @@ Current version: **0.0.0** (0.1.0 in progress)
 
 ## 0.2.0 A world on screen
 
-- [ ] **0.2.1** Create the simulation engine: fixed ticks, seeded random numbers, command queue and state hash.
+- [x] **0.2.1** Create the simulation engine: fixed ticks, seeded random numbers, command queue and state hash.
       Done when: two runs with the same seed and commands give the same hash after 10,000 ticks.
 - [x] **0.2.2** Add the map model: node grid, height, terrain type, water and resources.
       Done when: a map can be saved, loaded and compared as identical.
