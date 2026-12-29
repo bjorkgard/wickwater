@@ -1,6 +1,6 @@
 # Wickwater art direction
 
-Status: **waiting for approval**
+Status: **approved 2026-12-29**
 
 See it move: open `art-direction-sample.html` through a local server (command at the end).
 

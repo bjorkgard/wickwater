@@ -63,7 +63,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: a deliberately broken test makes it fail.
 - [x] **0.1.6** Pick the final game name and check that it is free to use.
       Done when: the name is in this file and in the app settings.
-- [ ] **0.1.7** Write the art direction: palette, type, light, building shapes and interface materials.
+- [x] **0.1.7** Write the art direction: palette, type, light, building shapes and interface materials.
       Done when: `docs/art-direction.md` exists and you have approved it.
 
 ## 0.2.0 A world on screen
