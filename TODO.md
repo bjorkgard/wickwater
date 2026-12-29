@@ -56,7 +56,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: migrations run on an empty database.
 - [x] **0.1.3** Install Reverb and Echo.
       Done when: a test event sent by Laravel appears in an open browser.
-- [ ] **0.1.4** Set up tests and formatting: Pest, Vitest, Playwright, Pint, ESLint and TypeScript checks.
+- [x] **0.1.4** Set up tests and formatting: Pest, Vitest, Playwright, Pint, ESLint and TypeScript checks.
       Done when: one command runs everything and passes.
 - [ ] **0.1.5** Add continuous integration that runs the same command.
       Done when: a deliberately broken test makes it fail.
