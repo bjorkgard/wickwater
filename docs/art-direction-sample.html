@@ -1,0 +1,1340 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Wickwater art direction sample</title>
+        <link
+            rel="stylesheet"
+            href="https://fonts.bunny.net/css?family=grenze:600|alegreya-sans:400,500,700"
+        />
+        <style>
+            :root {
+                --deepwater: #0e2a33;
+                --glaze: #17424b;
+                --river: #2b6f77;
+                --shallows: #7db8ae;
+                --slate: #4a5d6b;
+                --fog: #c9d6d3;
+                --moss: #5e7444;
+                --reed: #b3a45a;
+                --clay: #9a5b43;
+                --peat: #3a2e2a;
+                --soot: #1b1614;
+                --wick: #ffc34d;
+                --ember: #f0803c;
+                --tallow: #fff0cf;
+            }
+            * {
+                box-sizing: border-box;
+                margin: 0;
+            }
+            body {
+                background: var(--deepwater);
+                color: var(--tallow);
+                font:
+                    400 18px/1.5 'Alegreya Sans',
+                    sans-serif;
+            }
+            h1,
+            h2,
+            h3,
+            .name {
+                font-family: Grenze, serif;
+                font-weight: 600;
+                line-height: 1;
+                text-wrap: balance;
+            }
+            :focus-visible {
+                outline: 3px solid var(--tallow);
+                outline-offset: 3px;
+            }
+            .stage {
+                position: relative;
+                height: 100svh;
+                min-height: 640px;
+                overflow: hidden;
+            }
+            .stage canvas {
+                display: block;
+                width: 100%;
+                height: 100%;
+                touch-action: pan-y;
+            }
+            .title {
+                position: absolute;
+                left: 32px;
+                top: 24px;
+                max-width: calc(100% - 64px);
+            }
+            .title h1 {
+                font-size: clamp(52px, 8vw, 88px);
+            }
+            .title p {
+                max-width: 30ch;
+                font-size: 22px;
+                line-height: 1.3;
+                margin-top: 8px;
+            }
+            .tile {
+                background: var(--glaze);
+                border-radius: 6px;
+                border-top: 2px solid var(--shallows);
+                padding: 18px;
+            }
+            .controls {
+                position: absolute;
+                left: 32px;
+                right: 32px;
+                bottom: 24px;
+                display: flex;
+                flex-wrap: wrap;
+                gap: 12px 24px;
+                align-items: center;
+            }
+            .places {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px;
+            }
+            button {
+                font:
+                    500 18px/1.2 'Alegreya Sans',
+                    sans-serif;
+                min-height: 44px;
+                padding: 8px 16px;
+                border: 0;
+                border-radius: 6px;
+                background: var(--river);
+                color: var(--tallow);
+                cursor: pointer;
+            }
+            button:active {
+                transform: translateY(2px);
+            }
+            button[aria-pressed='true'] {
+                box-shadow: inset 0 -4px var(--tallow);
+            }
+            button.lit {
+                background: var(--wick);
+                color: var(--soot);
+                font-weight: 700;
+            }
+            label {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+            }
+            input[type='range'] {
+                width: 200px;
+                height: 44px;
+                accent-color: var(--shallows);
+            }
+            output {
+                min-width: 3.5em;
+            }
+            .panel {
+                position: absolute;
+                right: 32px;
+                top: 24px;
+                width: 300px;
+            }
+            .panel h2 {
+                font-size: 32px;
+            }
+            .panel p {
+                margin: 8px 0 14px;
+                color: var(--fog);
+            }
+            .row {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin: 10px 0;
+                font-variant-numeric: tabular-nums;
+            }
+            .tag {
+                background: var(--fog);
+                color: var(--soot);
+                padding: 3px 16px 3px 10px;
+                clip-path: polygon(
+                    0 0,
+                    calc(100% - 9px) 0,
+                    100% 9px,
+                    100% 100%,
+                    0 100%
+                );
+            }
+            .glass {
+                height: 16px;
+                border-radius: 8px;
+                background: var(--deepwater);
+                overflow: hidden;
+                margin: 4px 0 14px;
+            }
+            .glass i {
+                display: block;
+                height: 100%;
+                width: 62%;
+                background: var(--wick);
+                transition: width 0.4s;
+            }
+            .off .glass i {
+                width: 0;
+            }
+            main {
+                max-width: 1120px;
+                margin: auto;
+                padding: 88px 32px;
+                display: grid;
+                gap: 88px;
+            }
+            main h2 {
+                font-size: 52px;
+                margin-bottom: 12px;
+            }
+            main > section > p {
+                max-width: 62ch;
+                color: var(--fog);
+            }
+            .ratio {
+                display: grid;
+                grid-template-columns: 6fr 3fr 1fr;
+                margin-top: 28px;
+                min-height: 240px;
+            }
+            .ratio div {
+                display: grid;
+                grid-auto-flow: column;
+                grid-auto-columns: 1fr;
+            }
+            .ratio span {
+                padding: 14px 10px;
+                font-weight: 500;
+                line-height: 1.2;
+                display: flex;
+                align-items: end;
+                overflow-wrap: anywhere;
+            }
+            .ratio .warm {
+                grid-auto-flow: row;
+            }
+            .on-light {
+                color: var(--soot);
+            }
+            .type {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 32px;
+                margin-top: 28px;
+                align-items: end;
+            }
+            .type .name {
+                font-size: clamp(52px, 9vw, 104px);
+            }
+            .tribes {
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                gap: 24px;
+                margin-top: 28px;
+                background: var(--fog);
+                color: var(--soot);
+                padding: 32px 24px 24px;
+                border-radius: 6px;
+            }
+            .tribes svg {
+                width: 100%;
+                height: 150px;
+                fill: var(--soot);
+            }
+            .tribes h3 {
+                font-size: 32px;
+                margin: 14px 0 4px;
+            }
+            .banners {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 24px;
+                margin-top: 28px;
+            }
+            .banners figure {
+                text-align: center;
+            }
+            .banners svg {
+                width: 84px;
+                height: 104px;
+                display: block;
+                margin-bottom: 6px;
+            }
+            .fail {
+                position: absolute;
+                inset: 0;
+                display: none;
+                place-items: center;
+                padding: 32px;
+                text-align: center;
+            }
+            @media (max-width: 820px) {
+                .panel {
+                    top: auto;
+                    bottom: 250px;
+                    padding: 12px 16px;
+                    right: 16px;
+                    left: 16px;
+                    width: auto;
+                }
+                .panel p {
+                    display: none;
+                }
+                .panel h2 {
+                    font-size: 26px;
+                }
+                .panel .row {
+                    margin: 6px 0;
+                }
+                .panel .glass {
+                    margin: 2px 0 10px;
+                }
+                .title h1 {
+                    font-size: 44px;
+                }
+                .title p {
+                    font-size: 18px;
+                }
+                .title {
+                    left: 16px;
+                    top: 16px;
+                    max-width: calc(100% - 32px);
+                    padding: 12px 16px;
+                }
+                .controls {
+                    left: 16px;
+                    right: 16px;
+                }
+                .places button {
+                    padding: 8px 11px;
+                    font-size: 16px;
+                }
+                .type,
+                .tribes {
+                    grid-template-columns: 1fr 1fr;
+                }
+                .type {
+                    grid-template-columns: 1fr;
+                }
+                main {
+                    padding: 52px 16px;
+                }
+                .ratio {
+                    grid-template-columns: 1fr;
+                }
+                .ratio span {
+                    min-height: 96px;
+                }
+                .ratio .warm {
+                    grid-auto-flow: column;
+                }
+                .stage {
+                    min-height: 800px;
+                }
+                .controls {
+                    padding: 12px 16px;
+                }
+            }
+        </style>
+        <script type="importmap">
+            {
+                "imports": {
+                    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+                    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+                }
+            }
+        </script>
+    </head>
+    <body>
+        <div class="stage" id="stage">
+            <canvas
+                id="view"
+                aria-label="A low-poly river valley with a settlement from each of the four tribes"
+            ></canvas>
+            <p class="fail" id="fail">
+                The 3D view could not start. The colors, lettering and shapes
+                below still show the direction.
+            </p>
+            <div class="title tile">
+                <h1>Wickwater</h1>
+                <p>Keep the beacons fed, and the valley stays yours.</p>
+            </div>
+            <section class="panel tile" id="panel" aria-live="polite">
+                <h2 id="p-name">Beacon</h2>
+                <p id="p-text"></p>
+                <div class="row">
+                    <span class="tag">Lamp oil</span
+                    ><span id="p-oil">62 of 100</span>
+                </div>
+                <div class="glass"><i></i></div>
+                <button class="lit" id="toggle">Let it go dark</button>
+            </section>
+            <div class="controls tile">
+                <div class="places" id="places"></div>
+                <label
+                    >Time of day
+                    <input
+                        type="range"
+                        id="time"
+                        min="0"
+                        max="3"
+                        step="0.01"
+                        value="2.25"
+                    /><output id="t-name">Dusk</output></label
+                >
+            </div>
+        </div>
+        <main>
+            <section>
+                <h2>Warm means kept</h2>
+                <p>
+                    Cold colors cover most of the screen. Warm ones mark what
+                    oil keeps alive and what you can press. The widths below
+                    show how much of each a screen should use.
+                </p>
+                <div class="ratio">
+                    <div>
+                        <span
+                            style="
+                                background: #0e2a33;
+                                border: 1px solid #2b6f77;
+                            "
+                            >Deepwater</span
+                        ><span style="background: #17424b">Glaze</span
+                        ><span style="background: #2b6f77">River</span
+                        ><span class="on-light" style="background: #7db8ae"
+                            >Shallows</span
+                        ><span style="background: #4a5d6b">Slate</span
+                        ><span class="on-light" style="background: #c9d6d3"
+                            >Fog</span
+                        >
+                    </div>
+                    <div>
+                        <span style="background: #5e7444">Moss</span
+                        ><span class="on-light" style="background: #b3a45a"
+                            >Reed</span
+                        ><span style="background: #9a5b43">Clay</span
+                        ><span style="background: #3a2e2a">Peat</span>
+                    </div>
+                    <div class="warm on-light">
+                        <span style="background: #fff0cf">Tallow</span
+                        ><span style="background: #ffc34d">Wick</span
+                        ><span style="background: #f0803c">Ember</span>
+                    </div>
+                </div>
+            </section>
+            <section>
+                <h2>Lettering</h2>
+                <p>Grenze is for names. Alegreya Sans does all the talking.</p>
+                <div class="type">
+                    <div class="name">Åmynne Ford</div>
+                    <div>
+                        <p style="font-size: 22px">
+                            The press is out of seed. Build a road to the reed
+                            farm, or raise its priority at the storehouse.
+                        </p>
+                        <div class="row" style="max-width: 320px">
+                            <span class="tag">Reed bundles</span
+                            ><span>1 208</span>
+                        </div>
+                        <div class="row" style="max-width: 320px">
+                            <span class="tag">River clay</span><span>74</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section>
+                <h2>Four silhouettes</h2>
+                <p>
+                    One shape rule for each tribe, readable with no color at
+                    all.
+                </p>
+                <div class="tribes">
+                    <div>
+                        <svg viewBox="0 0 160 120" aria-hidden="true">
+                            <path
+                                d="M30 118 42 62 22 66 112 8 150 26 122 58 134 118Z"
+                            />
+                        </svg>
+                        <h3>Rimefolk</h3>
+                        <p>Prow. Leans into the wind.</p>
+                    </div>
+                    <div>
+                        <svg viewBox="0 0 160 120" aria-hidden="true">
+                            <path
+                                d="M8 72Q30 22 80 20T152 72L134 78 134 118 126 118 126 84 34 84 34 118 26 118 26 78Z M76 86H84V118H76Z"
+                            />
+                        </svg>
+                        <h3>Reedkin</h3>
+                        <p>Hull. A boat turned over.</p>
+                    </div>
+                    <div>
+                        <svg viewBox="0 0 160 120" aria-hidden="true">
+                            <path
+                                d="M10 118V84H38V56H70V28H122V56H138V84H150V118Z"
+                            />
+                        </svg>
+                        <h3>Terrace Clans</h3>
+                        <p>Steps. Stacked like the fields.</p>
+                    </div>
+                    <div>
+                        <svg viewBox="0 0 160 120" aria-hidden="true">
+                            <path
+                                d="M52 118 62 40H70V2H76Q134 34 126 86L84 74 90 118Z"
+                            />
+                        </svg>
+                        <h3>Saltwake</h3>
+                        <p>Sail. Turns with the wind.</p>
+                    </div>
+                </div>
+            </section>
+            <section>
+                <h2>Players</h2>
+                <p>
+                    A player is a color and a pattern. The dark and pale edge
+                    keeps every banner visible on grass, snow and water.
+                </p>
+                <div class="banners" id="banners"></div>
+            </section>
+        </main>
+        <script>
+            const P = [
+                ['Woad', '#4c8df0', ''],
+                [
+                    'Madder',
+                    '#d6405b',
+                    '<path d="M10 62 74 22V42L10 82Z" fill="#f1efe6"/>',
+                ],
+                [
+                    'Bone',
+                    '#f1efe6',
+                    '<path d="M10 28H74V40H10ZM10 54H74V66H10Z" fill="#1b1614"/>',
+                ],
+                [
+                    'Heather',
+                    '#b57be0',
+                    '<circle cx="42" cy="46" r="15" fill="#1b1614"/>',
+                ],
+            ];
+            document.getElementById('banners').innerHTML = P.map(
+                ([n, c, p]) =>
+                    `<figure><svg viewBox="0 0 84 104" aria-hidden="true"><path d="M3 3H81V101L42 80 3 101Z" fill="#1b1614"/><path d="M7 7H77V94L42 75 7 94Z" fill="#f1efe6"/><path d="M10 10H74V89L42 72 10 89Z" fill="${c}"/>${p}</svg><figcaption>${n}</figcaption></figure>`,
+            ).join('');
+        </script>
+        <script type="module">
+            const $ = (id) => document.getElementById(id);
+            try {
+                const THREE = await import('three');
+                const { OrbitControls } =
+                    await import('three/addons/controls/OrbitControls.js');
+                const C = (h) => new THREE.Color(h),
+                    calm = matchMedia(
+                        '(prefers-reduced-motion: reduce)',
+                    ).matches;
+                const renderer = new THREE.WebGLRenderer({
+                    canvas: $('view'),
+                    antialias: true,
+                });
+                renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+                renderer.shadowMap.enabled = true;
+                const scene = new THREE.Scene();
+                scene.fog = new THREE.Fog('#5b6f86', 45, 150);
+                scene.background = C('#5b6f86');
+                const cam = new THREE.PerspectiveCamera(38, 1, 0.5, 400),
+                    orbit = new OrbitControls(cam, renderer.domElement);
+                orbit.enableZoom = false;
+                orbit.enablePan = false;
+                orbit.minPolarAngle = 0.7;
+                orbit.maxPolarAngle = 1.32;
+                orbit.enableDamping = !calm;
+                const hemi = new THREE.HemisphereLight('#fff', '#3a2e2a', 1),
+                    sun = new THREE.DirectionalLight('#fff', 2);
+                sun.castShadow = true;
+                sun.shadow.mapSize.set(2048, 2048);
+                Object.assign(sun.shadow.camera, {
+                    left: -55,
+                    right: 55,
+                    top: 70,
+                    bottom: -70,
+                    far: 240,
+                });
+                sun.shadow.normalBias = 0.15;
+                scene.add(hemi, sun);
+
+                const ss = (a, b, x) => {
+                    x = Math.min(1, Math.max(0, (x - a) / (b - a)));
+                    return x * x * (3 - 2 * x);
+                };
+                const rand = ((i) => () => {
+                    i = (i * 1664525 + 1013904223) >>> 0;
+                    return i / 4294967296;
+                })(7);
+                const noise = (x, z) =>
+                    Math.sin(x * 0.31 + z * 0.17) *
+                        Math.cos(z * 0.23 - x * 0.11) *
+                        0.6 +
+                    Math.sin(x * 0.71 + 1.3) * Math.sin(z * 0.63) * 0.4;
+                const riverX = (z) =>
+                    7 * Math.sin(z * 0.06) + 3 * Math.sin(z * 0.13);
+                function height(x, z) {
+                    const t = (z + 64) / 128,
+                        w = 3 + t * 3,
+                        d = Math.abs(x - riverX(z)),
+                        hill = ss(w + 9, 38, d);
+                    let h =
+                        -1 +
+                        ss(w, w + 3, d) * 1.5 +
+                        hill * (5 + 13 * (1 - t) ** 1.4) +
+                        noise(x, z) * (0.15 + hill * 2.4);
+                    const step = ss(-2, 5, z) * (1 - ss(22, 29, z));
+                    if (d > w + 3)
+                        h = h * (1 - step) + Math.round(h / 1.1) * 1.1 * step;
+                    return h + (-1.4 - h) * ss(46, 60, z);
+                }
+
+                const SITES = [
+                    ['Rimefolk', -42, 'Stone Prow'],
+                    ['Reedkin', -14, 'Low Hythe'],
+                    ['Terrace Clans', 13, 'Nine Steps'],
+                    ['Saltwake', 37, 'Last Light'],
+                ].map(([tribe, z, place], i) => {
+                    const t = (z + 64) / 128,
+                        side = i % 2 ? -1 : 1;
+                    return {
+                        tribe,
+                        place,
+                        z,
+                        x: riverX(z) + side * (10 + t * 3),
+                        side,
+                        lit: true,
+                        glow: 1,
+                    };
+                });
+                SITES[1].lit = false;
+                SITES[1].glow = 0;
+
+                const g = new THREE.PlaneGeometry(116, 128, 150, 166).rotateX(
+                        -Math.PI / 2,
+                    ),
+                    pos = g.attributes.position,
+                    base = [],
+                    col = new Float32Array(pos.count * 3);
+                const moss = C('#5e7444'),
+                    reed = C('#b3a45a'),
+                    clay = C('#9a5b43'),
+                    rock = C('#4a5d6b'),
+                    snow = C('#dfe8e6'),
+                    bed = C('#2b5a5c'),
+                    warm = C('#d8b45a'),
+                    cold = C('#4a5d6b');
+                for (let i = 0; i < pos.count; i++) {
+                    const x = pos.getX(i),
+                        z = pos.getZ(i),
+                        h = height(x, z);
+                    pos.setY(i, h);
+                    const t = (z + 64) / 128;
+                    const slope =
+                        Math.abs(height(x + 0.6, z) - h) +
+                        Math.abs(height(x, z + 0.6) - h);
+                    const c = moss.clone();
+                    if (h < 0.35) c.lerp(reed, 0.75);
+                    if (z > -26 && z < 2 && h < 1.2) c.lerp(reed, 0.45);
+                    if (z > 0 && z < 27 && slope > 0.45) c.copy(clay);
+                    else if (slope > 1) c.lerp(rock, 0.85);
+                    c.lerp(snow, ss(0.42, 0.1, t) * ss(1, 4, h + noise(x, z)));
+                    if (h < -0.35) c.copy(bed);
+                    c.offsetHSL(0, 0, (rand() - 0.5) * 0.03);
+                    base.push(c);
+                }
+                g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+                g.computeVertexNormals();
+                const land = new THREE.Mesh(
+                    g,
+                    new THREE.MeshStandardMaterial({
+                        vertexColors: true,
+                        flatShading: true,
+                        roughness: 1,
+                    }),
+                );
+                land.receiveShadow = true;
+                scene.add(land);
+                const R = 15;
+                function tint() {
+                    const c = new THREE.Color();
+                    for (let i = 0; i < pos.count; i++) {
+                        let k = 0;
+                        const x = pos.getX(i),
+                            z = pos.getZ(i);
+                        for (const s of SITES) {
+                            const d = Math.hypot(x - s.x, z - s.z);
+                            k = Math.max(
+                                k,
+                                s.glow *
+                                    (1 -
+                                        ss(
+                                            R * s.glow - 1.5,
+                                            R * s.glow + 0.5,
+                                            d,
+                                        )),
+                            );
+                        }
+                        c.copy(base[i])
+                            .lerp(cold, 0.36 * (1 - k))
+                            .lerp(warm, 0.2 * k);
+                        c.toArray(col, i * 3);
+                    }
+                    g.attributes.color.needsUpdate = true;
+                }
+
+                const water = new THREE.Mesh(
+                    new THREE.PlaneGeometry(320, 300, 60, 110).rotateX(
+                        -Math.PI / 2,
+                    ),
+                    new THREE.MeshStandardMaterial({
+                        color: '#2b6f77',
+                        flatShading: true,
+                        roughness: 0.35,
+                        metalness: 0.1,
+                    }),
+                );
+                water.position.set(0, -0.35, 86);
+                scene.add(water);
+                const M = (c, o) =>
+                    new THREE.MeshStandardMaterial({
+                        color: c,
+                        flatShading: true,
+                        roughness: 0.95,
+                        ...o,
+                    });
+                const mat = {
+                    slate: M('#54687a'),
+                    stone: M('#8b969b'),
+                    thatch: M('#b3a45a', { side: 2 }),
+                    weave: M('#8a7748'),
+                    peat: M('#3a2e2a'),
+                    clay: M('#a9674c'),
+                    clay2: M('#bb7a5c'),
+                    green: M('#6d8a48'),
+                    lime: M('#e4e2d6'),
+                    sail: M('#d3dcd8', { side: 2 }),
+                    brass: M('#8f7a45', { metalness: 0.4, roughness: 0.5 }),
+                    leaf: M('#3d5a45'),
+                    leaf2: M('#58713f'),
+                };
+                const mesh = (geo, m, x = 0, y = 0, z = 0) => {
+                    const o = new THREE.Mesh(geo, m);
+                    o.position.set(x, y, z);
+                    o.castShadow = o.receiveShadow = true;
+                    return o;
+                };
+                const box = (w, h, d, m, x, y, z) =>
+                        mesh(new THREE.BoxGeometry(w, h, d), m, x, y, z),
+                    cyl = (a, b, h, n, m, x, y, z) =>
+                        mesh(
+                            new THREE.CylinderGeometry(a, b, h, n),
+                            m,
+                            x,
+                            y,
+                            z,
+                        );
+                const solid = (v, f, m) => {
+                    const q = new THREE.BufferGeometry();
+                    q.setAttribute(
+                        'position',
+                        new THREE.Float32BufferAttribute(
+                            f.flatMap((i) => v[i]),
+                            3,
+                        ),
+                    );
+                    q.computeVertexNormals();
+                    return mesh(q, m);
+                };
+                const windows = SITES.map(
+                    () =>
+                        new THREE.MeshStandardMaterial({
+                            color: '#1b1614',
+                            emissive: '#ffc34d',
+                            emissiveIntensity: 0,
+                        }),
+                );
+                const pane = (i, x, y, z, w = 0.22, h = 0.3) => {
+                    const o = box(w, h, 0.06, windows[i], x, y, z);
+                    o.castShadow = false;
+                    return o;
+                };
+                const door = (x, z) =>
+                    box(0.42, 0.75, 0.08, mat.peat, x, 0.37, z);
+                const make = [
+                    (s, i) => {
+                        const q = new THREE.Group(),
+                            b = cyl(
+                                0.95 * s,
+                                1.4 * s,
+                                1.5 * s,
+                                4,
+                                mat.stone,
+                                0,
+                                0.7 * s,
+                                0,
+                            );
+                        b.rotation.y = Math.PI / 4;
+                        q.add(b);
+                        const v = [
+                            [-1 * s, 1.3 * s, -1.2 * s],
+                            [1 * s, 1.3 * s, -1.2 * s],
+                            [1 * s, 1.3 * s, 0.9 * s],
+                            [-1 * s, 1.3 * s, 0.9 * s],
+                            [0, 2.1 * s, -1.2 * s],
+                            [0, 4 * s, 2.7 * s],
+                        ];
+                        const r = solid(
+                            v,
+                            [
+                                0, 3, 5, 0, 5, 4, 1, 4, 5, 1, 5, 2, 2, 5, 3, 0,
+                                4, 1, 0, 1, 2, 0, 2, 3,
+                            ],
+                            mat.slate,
+                        );
+                        r.material.side = 2;
+                        q.add(
+                            r,
+                            door(0, 1.02 * s),
+                            pane(i, -0.42 * s, 0.95 * s, 0.88 * s),
+                            pane(i, 0.42 * s, 0.95 * s, 0.88 * s),
+                        );
+                        return q;
+                    },
+                    (s, i) => {
+                        const q = new THREE.Group();
+                        for (const x of [-0.7, 0.7])
+                            for (const z of [-1, 0, 1])
+                                q.add(
+                                    cyl(
+                                        0.08,
+                                        0.08,
+                                        1.3,
+                                        5,
+                                        mat.peat,
+                                        x * s,
+                                        0.35,
+                                        z * s,
+                                    ),
+                                );
+                        q.add(
+                            box(1.7 * s, 0.14, 2.7 * s, mat.peat, 0, 0.75, 0),
+                            box(
+                                1.35 * s,
+                                0.8 * s,
+                                2.1 * s,
+                                mat.weave,
+                                0,
+                                0.8 + 0.4 * s,
+                                0,
+                            ),
+                        );
+                        const hg = new THREE.SphereGeometry(
+                                1,
+                                14,
+                                5,
+                                0,
+                                Math.PI * 2,
+                                0,
+                                Math.PI / 2,
+                            ),
+                            hp = hg.attributes.position;
+                        for (let k = 0; k < hp.count; k++) {
+                            const z = hp.getZ(k),
+                                a = Math.abs(z);
+                            hp.setX(k, hp.getX(k) * (1 - a * a * 0.45));
+                            hp.setY(k, hp.getY(k) + a ** 3 * 0.55);
+                        }
+                        hg.computeVertexNormals();
+                        const h = mesh(hg, mat.thatch, 0, 0.8 + 0.62 * s, 0);
+                        h.scale.set(1.15 * s, 1.05 * s, 2.5 * s);
+                        const d = door(0, 1.07 * s);
+                        d.position.y += 0.8;
+                        q.add(
+                            h,
+                            d,
+                            pane(i, -0.45 * s, 1.3, 1.07 * s),
+                            pane(i, 0.45 * s, 1.3, 1.07 * s),
+                        );
+                        return q;
+                    },
+                    (s, i) => {
+                        const q = new THREE.Group();
+                        [
+                            [2.9, 0, 0],
+                            [2.05, -0.3, -0.35],
+                            [1.2, -0.5, -0.65],
+                        ].forEach(([w, x, z], k) => {
+                            q.add(
+                                box(
+                                    w * s,
+                                    1 * s,
+                                    w * 0.85 * s,
+                                    k % 2 ? mat.clay2 : mat.clay,
+                                    x * s,
+                                    (k + 0.5) * s,
+                                    z * s,
+                                ),
+                                box(
+                                    w * s * 0.9,
+                                    0.12,
+                                    w * 0.77 * s,
+                                    mat.green,
+                                    x * s,
+                                    (k + 1.04) * s,
+                                    z * s,
+                                ),
+                            );
+                        });
+                        for (let k = 0; k < 4; k++)
+                            q.add(
+                                box(
+                                    0.55 * s,
+                                    0.25 * (k + 1) * s,
+                                    0.3 * s,
+                                    mat.clay2,
+                                    1.15 * s,
+                                    0.125 * (k + 1) * s,
+                                    (1.95 - 0.24 * k) * s,
+                                ),
+                            );
+                        q.add(
+                            door(-0.3 * s, 1.25 * s),
+                            pane(i, -0.95 * s, 0.55 * s, 1.25 * s),
+                            pane(i, -0.3 * s, 1.5 * s, 0.54 * s),
+                            pane(i, -0.5 * s, 2.5 * s, -0.12 * s),
+                        );
+                        return q;
+                    },
+                    (s, i) => {
+                        const q = new THREE.Group();
+                        q.add(
+                            cyl(
+                                0.5 * s,
+                                0.88 * s,
+                                3.1 * s,
+                                6,
+                                mat.lime,
+                                0,
+                                1.55 * s,
+                                0,
+                            ),
+                            cyl(0.05, 0.07, 2.6 * s, 5, mat.peat, 0, 4 * s, 0),
+                            cyl(
+                                0.58 * s,
+                                0.5 * s,
+                                0.18,
+                                6,
+                                mat.peat,
+                                0,
+                                3.1 * s,
+                                0,
+                            ),
+                        );
+                        const f = [],
+                            n = 6,
+                            a = (k) => [0, (5.2 - (k / n) * 2.9) * s, 0.06],
+                            b = (k) => [
+                                Math.sin((k / n) * 2.2) * 0.3 * s,
+                                (5.2 - (k / n) * 3.1) * s,
+                                (0.06 + Math.sin((k / n) * 2.1) * 1.9) * s,
+                            ];
+                        for (let k = 0; k < n; k++)
+                            f.push(
+                                ...a(k),
+                                ...b(k),
+                                ...a(k + 1),
+                                ...b(k),
+                                ...b(k + 1),
+                                ...a(k + 1),
+                            );
+                        const sg = new THREE.BufferGeometry();
+                        sg.setAttribute(
+                            'position',
+                            new THREE.Float32BufferAttribute(f, 3),
+                        );
+                        sg.computeVertexNormals();
+                        const sail = mesh(sg, mat.sail);
+                        sail.rotation.y = 0.7;
+                        q.add(
+                            sail,
+                            door(0, 0.8 * s),
+                            pane(i, 0, 1.5 * s, 0.64 * s),
+                            pane(i, 0, 2.4 * s, 0.54 * s),
+                        );
+                        return q;
+                    },
+                ];
+                function beacon() {
+                    const q = new THREE.Group();
+                    for (let k = 0; k < 3; k++) {
+                        const a = (k * Math.PI * 2) / 3,
+                            l = cyl(
+                                0.09,
+                                0.14,
+                                5.2,
+                                5,
+                                mat.peat,
+                                Math.cos(a) * 0.75,
+                                2.5,
+                                Math.sin(a) * 0.75,
+                            );
+                        l.rotation.set(
+                            -Math.sin(a) * 0.24,
+                            0,
+                            Math.cos(a) * 0.24,
+                        );
+                        q.add(l);
+                    }
+                    const keg = mesh(
+                        new THREE.SphereGeometry(0.52, 8, 6),
+                        mat.brass,
+                        0,
+                        3.6,
+                        0,
+                    );
+                    q.add(
+                        keg,
+                        cyl(0.8, 0.6, 0.16, 6, mat.brass, 0, 4.95, 0),
+                        mesh(
+                            new THREE.ConeGeometry(0.95, 0.7, 6),
+                            mat.brass,
+                            0,
+                            6.6,
+                            0,
+                        ),
+                    );
+                    for (let k = 0; k < 6; k++) {
+                        const a = (k * Math.PI) / 3;
+                        q.add(
+                            cyl(
+                                0.035,
+                                0.035,
+                                1.3,
+                                4,
+                                mat.peat,
+                                Math.cos(a) * 0.66,
+                                5.65,
+                                Math.sin(a) * 0.66,
+                            ),
+                        );
+                    }
+                    const flame = new THREE.Mesh(
+                        new THREE.OctahedronGeometry(0.42, 1),
+                        new THREE.MeshBasicMaterial({ color: '#ffd98a' }),
+                    );
+                    flame.scale.y = 1.4;
+                    flame.position.y = 5.6;
+                    const light = new THREE.PointLight('#ffb84a', 0, 26, 1.6);
+                    light.position.y = 6;
+                    q.add(flame, light);
+                    return { q, flame, light };
+                }
+                const put = (o, x, z, ry = 0) => {
+                    o.position.set(x, height(x, z), z);
+                    o.rotation.y = ry;
+                    scene.add(o);
+                    return o;
+                };
+                const taken = [];
+                SITES.forEach((s, i) => {
+                    const b = beacon();
+                    Object.assign(s, b);
+                    put(b.q, s.x, s.z);
+                    taken.push([s.x, s.z, 2]);
+                    [
+                        [4.4, -3.2, 1.15],
+                        [4.8, 3.4, 0.9],
+                        [-0.6, 5.4, 0.8],
+                        [-0.4, -5.6, 0.8],
+                        [8.6, 0.2, 0.85],
+                    ].forEach(([dx, dz, k]) => {
+                        const x = s.x + s.side * dx,
+                            z = s.z + dz;
+                        let y = Infinity;
+                        for (const a of [-1.3, 1.3])
+                            for (const c of [-1.3, 1.3])
+                                y = Math.min(y, height(x + a * k, z + c * k));
+                        const o = make[i](k, i);
+                        put(
+                            o,
+                            x,
+                            z,
+                            s.side * -0.55 +
+                                (rand() - 0.5) * 0.5 +
+                                (i ? 0 : 1.5),
+                        );
+                        o.position.y = Math.max(y, 0.1);
+                        taken.push([x, z, 2.6]);
+                    });
+                    for (let k = 0; k < 20; k++) {
+                        const a = (k / 20) * Math.PI * 2,
+                            x = s.x + Math.cos(a) * R,
+                            z = s.z + Math.sin(a) * R,
+                            h = height(x, z);
+                        if (h < 0) continue;
+                        const p = new THREE.Group();
+                        p.add(
+                            cyl(0.16, 0.16, 1.1, 5, M('#1b1614'), 0, 0.5, 0),
+                            cyl(0.17, 0.17, 0.22, 5, M(P[i][1]), 0, 0.95, 0),
+                            cyl(0.18, 0.18, 0.1, 5, M('#f1efe6'), 0, 0.76, 0),
+                        );
+                        put(p, x, z);
+                    }
+                });
+                const tree = new THREE.InstancedMesh(
+                    new THREE.ConeGeometry(0.75, 2.3, 5).translate(0, 1.4, 0),
+                    mat.leaf,
+                    900,
+                );
+                tree.castShadow = true;
+                const m4 = new THREE.Matrix4(),
+                    qn = new THREE.Quaternion(),
+                    up = new THREE.Vector3(0, 1, 0);
+                let n = 0;
+                for (let k = 0; k < 9000 && n < 900; k++) {
+                    const x = (rand() - 0.5) * 108,
+                        z = (rand() - 0.5) * 112,
+                        h = height(x, z);
+                    if (
+                        h < 0.6 ||
+                        h > 9 ||
+                        noise(x * 0.6, z * 0.6) < 0.05 ||
+                        taken.some((t) => Math.hypot(t[0] - x, t[1] - z) < t[2])
+                    )
+                        continue;
+                    const s = 0.6 + rand() * 0.7;
+                    m4.compose(
+                        new THREE.Vector3(x, h - 0.1, z),
+                        qn.setFromAxisAngle(up, rand() * 6),
+                        new THREE.Vector3(s, s * (0.8 + rand() * 0.5), s),
+                    );
+                    tree.setMatrixAt(n, m4);
+                    tree.setColorAt(
+                        n,
+                        C(
+                            z < -20 ? '#c4d4d0' : z < 3 ? '#e0dc9a' : '#ffffff',
+                        ).multiplyScalar(0.85 + rand() * 0.3),
+                    );
+                    n++;
+                }
+                tree.count = n;
+                scene.add(tree);
+                const boat = new THREE.Group(),
+                    hull = mesh(
+                        new THREE.SphereGeometry(
+                            1,
+                            8,
+                            4,
+                            0,
+                            Math.PI * 2,
+                            Math.PI / 2,
+                            Math.PI / 2,
+                        ),
+                        mat.peat,
+                    );
+                hull.material.side = 2;
+                hull.scale.set(0.75, 0.6, 2);
+                boat.add(
+                    hull,
+                    box(0.7, 0.5, 0.9, mat.weave, 0, 0.15, -0.4),
+                    cyl(0.05, 0.05, 1.4, 4, mat.peat, 0, 0.6, 1.3),
+                );
+                const lamp = new THREE.Mesh(
+                    new THREE.OctahedronGeometry(0.17),
+                    new THREE.MeshBasicMaterial({ color: '#ffc34d' }),
+                );
+                lamp.position.set(0, 1.35, 1.3);
+                boat.add(lamp);
+                scene.add(boat);
+
+                const T = [
+                    ['Dawn', '#a9bfc4', '#ffd9b0', 2, 1.5, [-70, 24, -30]],
+                    ['Day', '#b9d3d2', '#fff3dc', 2.8, 1.7, [-60, 62, 20]],
+                    ['Dusk', '#5b6f86', '#f2a071', 1.7, 1.35, [-80, 22, 34]],
+                    ['Night', '#0f2530', '#7fa3c4', 0.95, 1.1, [-40, 60, -30]],
+                ];
+                let dark = 0;
+                function setTime(v) {
+                    const a = Math.min(2, Math.floor(v)),
+                        k = v - a,
+                        A = T[a],
+                        B = T[a + 1],
+                        mix = (i) => A[i] + (B[i] - A[i]) * k;
+                    const sky = C(A[1]).lerp(C(B[1]), k);
+                    scene.background = sky;
+                    scene.fog.color = sky;
+                    hemi.color = sky.clone().lerp(C('#ffffff'), 0.45);
+                    hemi.intensity = mix(4);
+                    sun.color = C(A[2]).lerp(C(B[2]), k);
+                    sun.intensity = mix(3);
+                    sun.position.set(
+                        ...A[5].map((p, i) => p + (B[5][i] - p) * k),
+                    );
+                    dark = ss(1.3, 2.6, v);
+                    $('t-name').value = T[Math.round(v)][0];
+                }
+                let cur = 2,
+                    from = null,
+                    start = 0;
+                const goal = () => {
+                    const s = SITES[cur],
+                        narrow = innerWidth < 820;
+                    return {
+                        t: new THREE.Vector3(
+                            s.x + s.side * 2,
+                            narrow ? -2 : 1.5,
+                            s.z,
+                        ),
+                        p: new THREE.Vector3(
+                            s.x - s.side * (narrow ? 26 : 21),
+                            narrow ? 24 : 16,
+                            s.z + (narrow ? 32 : 25),
+                        ),
+                    };
+                };
+                function show() {
+                    const s = SITES[cur];
+                    $('p-name').textContent = s.place;
+                    $('panel').classList.toggle('off', !s.lit);
+                    $('p-text').textContent = s.lit
+                        ? `${s.tribe} beacon. It holds the land inside the marker posts.`
+                        : `${s.tribe} beacon. It is out of oil, so this land is open to anyone.`;
+                    $('p-oil').textContent = s.lit ? '62 of 100' : '0 of 100';
+                    $('toggle').textContent = s.lit
+                        ? 'Let it go dark'
+                        : 'Light the beacon';
+                    $('toggle').className = s.lit ? '' : 'lit';
+                    [...$('places').children].forEach((b, i) =>
+                        b.setAttribute('aria-pressed', i === cur),
+                    );
+                }
+                SITES.forEach((s, i) => {
+                    const b = document.createElement('button');
+                    b.textContent = s.tribe;
+                    b.onclick = () => {
+                        cur = i;
+                        show();
+                        const e = goal();
+                        if (calm) {
+                            cam.position.copy(e.p);
+                            orbit.target.copy(e.t);
+                        } else {
+                            from = {
+                                p: cam.position.clone(),
+                                t: orbit.target.clone(),
+                                e,
+                            };
+                            start = performance.now();
+                        }
+                    };
+                    $('places').append(b);
+                });
+                $('toggle').onclick = () => {
+                    SITES[cur].lit = !SITES[cur].lit;
+                    show();
+                };
+                $('time').oninput = (e) => setTime(+e.target.value);
+                const size = () => {
+                    const r = $('stage').getBoundingClientRect();
+                    renderer.setSize(r.width, r.height, false);
+                    cam.aspect = r.width / r.height;
+                    cam.updateProjectionMatrix();
+                };
+                addEventListener('resize', size);
+                size();
+                setTime(2.25);
+                tint();
+                show();
+                {
+                    const e = goal();
+                    cam.position.copy(e.p);
+                    orbit.target.copy(e.t);
+                }
+                const wp = water.geometry.attributes.position,
+                    wx = Float32Array.from(wp.array);
+                let last = 0,
+                    frames = 0;
+                renderer.setAnimationLoop((now) => {
+                    const dt = Math.min(0.05, (now - last) / 1000);
+                    last = now;
+                    let changed = false;
+                    for (const s of SITES) {
+                        const to = s.lit ? 1 : 0;
+                        if (s.glow !== to) {
+                            s.glow = calm
+                                ? to
+                                : Math.max(
+                                      0,
+                                      Math.min(
+                                          1,
+                                          s.glow +
+                                              (Math.sign(to - s.glow) * dt) /
+                                                  1.2,
+                                      ),
+                                  );
+                            changed = true;
+                        }
+                        const f = calm
+                            ? 1
+                            : 1 +
+                              Math.sin(now * 0.011 + s.z) * 0.05 +
+                              Math.sin(now * 0.027 + s.z) * 0.04;
+                        s.flame.visible = s.glow > 0.02;
+                        s.flame.scale.set(
+                            s.glow * f,
+                            1.4 * s.glow * f,
+                            s.glow * f,
+                        );
+                        s.light.intensity = s.glow * f * (12 + dark * 150);
+                    }
+                    if (changed) tint();
+                    windows.forEach(
+                        (w, i) =>
+                            (w.emissiveIntensity =
+                                SITES[i].glow * (0.15 + dark * 1.5)),
+                    );
+                    if (from) {
+                        let k = Math.min(1, (now - start) / 1600);
+                        k = k * k * (3 - 2 * k);
+                        cam.position.lerpVectors(from.p, from.e.p, k);
+                        orbit.target.lerpVectors(from.t, from.e.t, k);
+                        if (k === 1) from = null;
+                    }
+                    const time = calm ? 0 : now * 0.001;
+                    if (!calm)
+                        for (let i = 0; i < wp.count; i++)
+                            wp.setY(
+                                i,
+                                Math.sin(
+                                    wx[i * 3] * 0.9 +
+                                        wx[i * 3 + 2] * 0.5 -
+                                        time * 1.6,
+                                ) * 0.07,
+                            );
+                    wp.needsUpdate = true;
+                    const bz = -34 + (calm ? 46 : (now * 0.0011) % 80),
+                        bx = riverX(bz);
+                    boat.position.set(bx, -0.1, bz);
+                    boat.rotation.y = Math.atan2(riverX(bz + 0.5) - bx, 0.5);
+                    orbit.update();
+                    renderer.render(scene, cam);
+                    window.__frames = ++frames;
+                });
+            } catch (e) {
+                console.error(e);
+                $('fail').style.display = 'grid';
+                $('view').style.display = 'none';
+            }
+        </script>
+    </body>
+</html>
