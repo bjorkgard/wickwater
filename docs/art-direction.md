@@ -12,7 +12,35 @@ The same rule runs the interface. A warm control is the thing to press. Everythi
 
 This rule outranks every other rule here.
 
+## Realism
+
+The whole game looks like a photograph of a real valley, seen from a hill. This covers the game view, the landing page and the logged-in pages. The interface keeps its own flat materials, so it always reads against the picture.
+
+- **Real size.** One unit is one meter. A settler is 1.8 m, a door 2 m, a beacon 18 m.
+- **Real surfaces.** Ground, stone, slate, thatch, clay and timber use photographed scans, laid on in meters so nothing stretches. A scan whose hue is wrong keeps its detail and takes our color.
+- **Real light.** One sky photograph per hour gives the background, the soft light and the reflections. One sun or moon casts the shadows, from the same direction as in the photograph.
+- **Nothing is straight or new.** Walls lean, ridges sag, planks differ. Grass, stones, logs and sacks break up every empty area.
+- **Dull colors.** Surfaces stay muted, so lamplight is the strongest color in any picture.
+- **Readable first.** When realism and play disagree, play wins: roads, borders and goods must be clear from the normal game height.
+
+Average picture brightness, from 0 to 1: day 0.40 to 0.50, dawn 0.30 to 0.45, dusk 0.25 to 0.35, night 0.10 to 0.25. Never fully black.
+
+### Sources and license
+
+Scans and skies come from Poly Haven under CC0: free to use, change and sell, with no credit required. Models, plants and people are built in our own code. The camera and surface code in `kit/` comes from the "make it realistic" guide, which allows free use. No other outside art without checking its license first.
+
+### Speed
+
+Realism costs speed, so it has a budget. The target is 60 frames per second, and never below 50 on the owner's computer.
+
+- Plants are split into map squares, and squares outside the picture are skipped.
+- Shadows are redrawn every third frame.
+- Far away, trees and buildings use simpler shapes.
+- If a computer is still too slow, quality drops in steps: resolution, haze, grass, resolution again. Game rules never change.
+
 ## Palette
+
+These colors are exact in the interface. In the valley they are targets for what the scans should look like in daylight.
 
 ### Cool: the valley
 
@@ -91,7 +119,7 @@ Light carries the time and the mood. The simulation never depends on it.
 | Dusk  | `#5B6F86` | `#F2A071` | Blue hills, the first windows are lit      |
 | Night | `#0F2530` | `#7FA3C4` | Moonlit blue, beacons own the picture      |
 
-- The sun is low and from the west, so slopes read clearly.
+- The sun stands to the side of the camera or behind it, so walls and slopes read clearly.
 - Night must stay playable: roads, borders and settlers are visible without any beacon.
 - Lit territory is warmer and more saturated. Unlit land is mixed about a third toward Slate.
 - A beacon with little oil turns from Wick to Ember and gutters. A dark one leaves a thin smoke line.
@@ -99,7 +127,7 @@ Light carries the time and the mood. The simulation never depends on it.
 
 ## Building shapes
 
-Low-poly with flat shading and few details. Each tribe has one silhouette rule that must read when a building is 40 pixels tall and entirely black.
+Real buildings at real size, made from scanned stone, slate, reed, clay, lime and canvas. Each tribe has one silhouette rule that must read when a building is 40 pixels tall and entirely black.
 
 | Tribe         | Silhouette rule          | Body                             | Roof                                   |
 | ------------- | ------------------------ | -------------------------------- | -------------------------------------- |
@@ -156,6 +184,7 @@ The interface is made of things from a lamp-keeper's boat. No carved wood, stone
 
 - Use warm colors as decoration.
 - Copy or trace shapes, layouts, icons or maps from another game.
+- Let a surface look smooth, evenly colored or like plastic.
 - Use carved frames, scrolls, gems, gold trim or lens flares.
 - Give a tribe a second silhouette rule.
 
@@ -165,4 +194,4 @@ The interface is made of things from a lamp-keeper's boat. No carved wood, stone
 php -S 127.0.0.1:8012 -t docs
 ```
 
-Then open http://127.0.0.1:8012/art-direction-sample.html. It loads fonts and three.js from the internet. The game itself will serve its own copies.
+Then open http://127.0.0.1:8012/art-direction-sample.html. It loads fonts, three.js, scans and skies from the internet. The game itself will serve its own copies.
