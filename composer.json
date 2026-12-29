@@ -1,11 +1,10 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/react-starter-kit",
+    "name": "bjorkgard/wickwater",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
+    "description": "Wickwater, an original settlement-building game for the browser.",
     "keywords": [
-        "laravel",
-        "framework"
+        "game"
     ],
     "license": "MIT",
     "require": {

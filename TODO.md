@@ -1,6 +1,6 @@
-# River valley settlement game: build plan 0.0.0 to 1.0.0
+# Wickwater: build plan 0.0.0 to 1.0.0
 
-An original settlement-building game for the browser. Players guide a tribe down a great
+Wickwater is an original settlement-building game for the browser. Players guide a tribe down a great
 river, build roads, keep goods moving, and relight the old beacons that hold back the dark.
 
 Current version: **0.0.0** (0.1.0 in progress)
@@ -16,6 +16,7 @@ Current version: **0.0.0** (0.1.0 in progress)
 
 | Area         | Decision                                                                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Name         | Wickwater, chosen 2026-12-29 after a basic search of stores, web and addresses. Not a trademark check; see 1.0.5.                                |
 | Originality  | Own name, tribes, story, maps, art, interface, text and music. Nothing copied or traced from an existing game.                                   |
 | Server       | Laravel, current stable version, with MySQL and Redis                                                                                            |
 | Frontend     | React and TypeScript through Inertia; three.js for the 3D scenes                                                                                 |
@@ -60,7 +61,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: one command runs everything and passes.
 - [x] **0.1.5** Add continuous integration that runs the same command.
       Done when: a deliberately broken test makes it fail.
-- [ ] **0.1.6** Pick the final game name and check that it is free to use.
+- [x] **0.1.6** Pick the final game name and check that it is free to use.
       Done when: the name is in this file and in the app settings.
 - [ ] **0.1.7** Write the art direction: palette, type, light, building shapes and interface materials.
       Done when: `docs/art-direction.md` exists and you have approved it.
