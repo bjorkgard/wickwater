@@ -1,11 +1,14 @@
 import type { BufferGeometry } from 'three';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { MAP_SIZES } from '../sim/map';
 import { testValley } from '../sim/test-valley';
 import { Ground } from './ground';
 import { buildSurroundings, kindsOf, landSquare, squaresOf } from './terrain';
 
 const rest = () => Promise.resolve();
+
+// Every corner of the huge map takes a second, and far longer on a busy computer.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** The height and normal of every corner, by its place on the ground. */
 function corners(

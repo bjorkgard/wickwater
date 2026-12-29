@@ -1,22 +1,33 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { MAP_SIZES } from '../sim/map';
 import { testValley } from '../sim/test-valley';
-import { Ground, SPACING } from './ground';
+import { DROP, Ground, LIMIT, noise, noiseSlope, SPACING } from './ground';
 
 describe.each(MAP_SIZES)('the ground at size %i', (size) => {
     const map = testValley(size);
     const ground = new Ground(map);
     const nodes = Array.from({ length: size * size }, (_, node) => node);
 
-    it('passes through every node', () => {
-        const wrong = nodes.filter((node) => {
-            const { x, y, z } = ground.position(node);
-            const expected = map.height[node] / 10;
+    it('has small bumps, at most 0.4 m from the map', () => {
+        const off = nodes.map((node) => {
+            const { x, z } = ground.position(node);
 
-            return (
-                Math.abs(ground.height(x, z) - expected) > 1e-9 ||
-                y !== expected
-            );
+            return Math.abs(ground.height(x, z) - map.height[node] / 10);
+        });
+
+        expect(Math.max(...off)).toBeLessThan(LIMIT + 1e-9);
+        // Every third node or more is moved by 10 cm or more.
+        expect(off.filter((meters) => meters > 0.1).length).toBeGreaterThan(
+            nodes.length / 3,
+        );
+    });
+
+    it('keeps every node on its own side of the shoreline', () => {
+        const wrong = nodes.filter((node) => {
+            const surface = map.water[node] / 10 - DROP;
+            const isWet = map.water[node] > map.height[node];
+
+            return ground.position(node).y < surface !== isWet;
         });
 
         expect(wrong).toEqual([]);
@@ -93,6 +104,19 @@ describe('the ground', () => {
         // A slope of 2 rises 2 cm in this step; a facet would bend by tenths.
         expect(largestJump).toBeLessThan(0.02);
         expect(largestBend).toBeLessThan(0.01);
+    });
+
+    it('knows how steep its bumps are', () => {
+        for (let i = 0; i < 200; i++) {
+            const x = 20 + i * 2.3;
+            const step = 1e-4;
+            const rise =
+                (noise(x + step, 7.3) - noise(x - step, 7.3)) / (2 * step);
+            const fall =
+                (noise(7.3, x + step) - noise(7.3, x - step)) / (2 * step);
+            expect(noiseSlope(x, 7.3).east).toBeCloseTo(rise, 3);
+            expect(noiseSlope(7.3, x).south).toBeCloseTo(fall, 3);
+        }
     });
 
     it('answers outside the map, without a cliff at the edge', () => {

@@ -11,6 +11,19 @@ const EDGE_REACH = 30;
 /** Meters over which the edge of the map gives way to the mountains. */
 const BLEND = 180;
 
+/** Meters that the drawn land may differ from the height on the map. */
+export const LIMIT = 0.4;
+
+/**
+ * Meters the water is drawn below its level. Dry nodes may lie exactly at that
+ * level, and the shoreline has to run between them and the wet ones.
+ */
+export const DROP = 0.3;
+
+/** Bumps per meter, as in the approved sample. */
+const WIDE = 0.05;
+const SMALL = 0.21;
+
 /** Meters below the sea far from land. */
 const SEA_FLOOR = 12;
 
@@ -19,12 +32,17 @@ const SEA_FLOOR = 12;
  * one meter: x goes east, z goes south, and node 0 is at the origin.
  *
  * Between nodes the land is rounded with the slopes at the three corners of
- * each triangle (Phong tessellation), and it passes exactly through each node.
- * Outside the map it runs on into mountains, or into the sea.
+ * each triangle (Phong tessellation). Small bumps and rounder banks move it up
+ * to `LIMIT` from the map, also at the nodes. Outside the map it runs on into
+ * mountains, or into the sea.
  */
 export class Ground {
     readonly width: number;
     readonly depth: number;
+    /** Meters above the sea of every node, before the bumps. */
+    private readonly drawn: Float64Array;
+    /** Meters that bumps may move the land at every node. */
+    private readonly bumpy: Float64Array;
     private readonly east: Float64Array;
     private readonly south: Float64Array;
     private readonly westCoast: number;
@@ -40,13 +58,20 @@ export class Ground {
         const { size } = map;
         this.width = (size - 0.5) * SPACING;
         this.depth = (size - 1) * ROW_SPACING;
+        this.drawn = roundBanks(map);
+        // None at the water, or they would break the shoreline.
+        this.bumpy = this.drawn.map(
+            (height, node) =>
+                (LIMIT - Math.abs(height - map.height[node] / 10)) *
+                smoothstep(0, 0.5, height - map.water[node] / 10),
+        );
         this.westCoast = this.coast(0);
         this.eastCoast = this.coast(size - 1);
         this.east = new Float64Array(size * size);
         this.south = new Float64Array(size * size);
 
         for (let node = 0; node < size * size; node++) {
-            const here = this.position(node);
+            const here = this.spot(node);
 
             for (let direction = 1; direction <= 6; direction++) {
                 const turn = ((direction - 1) * Math.PI) / 3;
@@ -56,7 +81,7 @@ export class Ground {
                 const height =
                     other === -1
                         ? this.outside(here.x + x, here.z + z)
-                        : map.height[other] / 10;
+                        : this.drawn[other];
 
                 // The plane that fits the six neighbours best.
                 this.east[node] += (height * x) / (3 * SPACING * SPACING);
@@ -66,11 +91,16 @@ export class Ground {
     }
 
     position(node: number): { x: number; y: number; z: number } {
+        const { x, z } = this.spot(node);
+
+        return { x, y: this.height(x, z), z };
+    }
+
+    private spot(node: number): { x: number; z: number } {
         const row = Math.floor(node / this.map.size);
 
         return {
             x: ((node % this.map.size) + (row % 2) / 2) * SPACING,
-            y: this.map.height[node] / 10,
             z: row * ROW_SPACING,
         };
     }
@@ -86,7 +116,7 @@ export class Ground {
         for (const row of [clamp(above, 0, last), clamp(above + 1, 0, last)]) {
             const column = Math.round(x / SPACING - (row % 2) / 2);
             const node = row * size + clamp(column, 0, last);
-            const at = this.position(node);
+            const at = this.spot(node);
             const distance = Math.hypot(at.x - x, at.z - z);
 
             if (distance < shortest) {
@@ -116,13 +146,16 @@ export class Ground {
     }
 
     height(x: number, z: number): number {
+        const room = this.room(x, z);
+        const bump = room === 0 ? 0 : room * bumps(x, z);
+
         if (!this.isInside(x, z)) {
-            return this.outside(x, z);
+            return this.outside(x, z) + bump;
         }
 
         const { columns, rows, weights } = this.found;
-        const { size, height } = this.map;
-        let result = 0;
+        const { size } = this.map;
+        let result = bump;
 
         for (let i = 0; i < 3; i++) {
             if (Math.abs(weights[i]) < 1e-9) {
@@ -137,7 +170,7 @@ export class Ground {
             // steady curve come out exact.
             result +=
                 weights[i] *
-                (height[node] / 10 +
+                (this.drawn[node] +
                     (this.east[node] * east + this.south[node] * south) / 2);
         }
 
@@ -146,10 +179,31 @@ export class Ground {
 
     /** Meters up per meter east and south. Only inside the map. */
     slope(x: number, z: number): { east: number; south: number } {
+        const room = this.room(x, z);
+        const wide = noiseSlope(x * WIDE, z * WIDE);
+        const small = noiseSlope(x * SMALL, z * SMALL);
+
         return {
-            east: this.mix(x, z, (node) => this.east[node]),
-            south: this.mix(x, z, (node) => this.south[node]),
+            east:
+                this.mix(x, z, (node) => this.east[node]) +
+                room * (wide.east * WIDE * 0.6 + small.east * SMALL * 1.4),
+            south:
+                this.mix(x, z, (node) => this.south[node]) +
+                room * (wide.south * WIDE * 0.6 + small.south * SMALL * 1.4),
         };
+    }
+
+    /** Meters that bumps may move the land here. They end outside the map. */
+    private room(x: number, z: number): number {
+        const outside = Math.hypot(
+            Math.max(-x, 0, x - this.width),
+            Math.max(-z, 0, z - this.depth),
+        );
+
+        return outside >= EDGE_REACH
+            ? 0
+            : this.mix(x, z, (node) => this.bumpy[node]) *
+                  (1 - smoothstep(0, EDGE_REACH, outside));
     }
 
     /** Meters above the sea of the nearby water surface. */
@@ -243,7 +297,7 @@ export class Ground {
             this.mix(
                 clamp(atX, SPACING / 2, this.width - SPACING / 2),
                 atZ,
-                (node) => this.map.height[node] / 10,
+                (node) => this.drawn[node],
             );
         const edgeX = clamp(x, 0, this.width);
         const edgeZ = clamp(z, 0, this.depth);
@@ -301,6 +355,63 @@ export class Ground {
     }
 }
 
+/**
+ * The height of every node in meters, with the nodes on both sides of a bank
+ * moved so that the waterline between them bends smoothly. A straight mix of the
+ * map heights would run in a zigzag from node to node.
+ */
+function roundBanks(map: GameMap): Float64Array {
+    const { size, height, water } = map;
+    const drawn = Float64Array.from(height, (value) => value / 10);
+    // 1 is dry and -1 is wet; averaged, the border between them gets round.
+    const isWet = (node: number) => water[node] > height[node];
+    let dry = drawn.map((_, node) => (isWet(node) ? -1 : 1));
+
+    for (let round = 0; round < 3; round++) {
+        const before = dry;
+        dry = before.map((value, node) => {
+            let sum = value;
+            let count = 1;
+
+            for (let direction = 1; direction <= 6; direction++) {
+                const other = neighbour(size, node, direction);
+
+                if (other !== -1) {
+                    sum += before[other];
+                    count++;
+                }
+            }
+
+            return sum / count;
+        });
+    }
+
+    for (let node = 0; node < drawn.length; node++) {
+        if (Math.abs(dry[node]) < 0.8) {
+            // Never the wrong side of the water, whatever the average says.
+            const side = isWet(node)
+                ? Math.min(dry[node], -0.05)
+                : Math.max(dry[node], 0.05);
+            const target = water[node] / 10 - DROP + side * 0.8;
+            drawn[node] = clamp(
+                target,
+                drawn[node] - LIMIT,
+                drawn[node] + LIMIT,
+            );
+        }
+    }
+
+    return drawn;
+}
+
+/** Bumps from -1 to 1, wide ones and the small ones that give grass relief. */
+function bumps(x: number, z: number): number {
+    return (
+        (noise(x * WIDE, z * WIDE) - 0.5) * 0.6 +
+        (noise(x * SMALL, z * SMALL) - 0.5) * 1.4
+    );
+}
+
 function clamp(value: number, lowest: number, highest: number): number {
     return Math.min(highest, Math.max(lowest, value));
 }
@@ -332,6 +443,28 @@ export function noise(x: number, y: number): number {
             scatter(column + 1, row + 1) * right) *
             down
     );
+}
+
+/** How fast `noise` rises toward larger x and toward larger y. */
+export function noiseSlope(
+    x: number,
+    y: number,
+): { east: number; south: number } {
+    const column = Math.floor(x);
+    const row = Math.floor(y);
+    const along = x - column;
+    const below = y - row;
+    const right = smoothstep(0, 1, along);
+    const down = smoothstep(0, 1, below);
+    const here = scatter(column, row);
+    const east = scatter(column + 1, row) - here;
+    const south = scatter(column, row + 1) - here;
+    const both = scatter(column + 1, row + 1) - here - east - south;
+
+    return {
+        east: 6 * along * (1 - along) * (east + both * down),
+        south: 6 * below * (1 - below) * (south + both * right),
+    };
 }
 
 /** Mountain ridges of 0 to about 1: folded noise, finer on the high parts. */

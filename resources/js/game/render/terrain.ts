@@ -7,10 +7,19 @@ import {
 } from 'three';
 import { neighbour, TERRAIN } from '../sim/map';
 import type { GameMap, MapSize } from '../sim/map';
-import { noise, ROW_SPACING, smoothstep, SPACING } from './ground';
+import {
+    DROP,
+    noise,
+    noiseSlope,
+    ROW_SPACING,
+    smoothstep,
+    SPACING,
+} from './ground';
 import type { Ground } from './ground';
 import { color, surface } from './look.js';
 import type { Files } from './look.js';
+
+export { DROP };
 
 /** Node distances along one side of a land square. */
 const SQUARE = 32;
@@ -31,10 +40,13 @@ const WILD = 60;
 const REST_EVERY = 64;
 
 /**
- * Meters the water is drawn below its level. Dry nodes may lie exactly at that
- * level, and there the shoreline would run from node to node in a zigzag.
+ * Gullies on hills: how many per meter, and how many meters high. Only light and
+ * rock follow them, because they are deeper than land may differ from the map.
  */
-const DROP = 0.3;
+const GULLIES = [
+    [0.05, 8],
+    [0.13, 2.5],
+];
 
 /** The order of the four numbers in `aKind`. Grass is what is left. */
 const KINDS = [TERRAIN.marsh, TERRAIN.rock, TERRAIN.shore, TERRAIN.snow];
@@ -117,7 +129,9 @@ export async function kindsOf(map: GameMap, rest: Rest): Promise<Float32Array> {
         }
     });
 
-    for (let round = 0; round < 2; round++) {
+    for (let round = 0; round < 7; round++) {
+        // Only snow, the last one, goes on: it thins out over a longer way.
+        const first = round < 2 ? 0 : KINDS.indexOf(TERRAIN.snow);
         const before = kinds;
         kinds = before.slice();
 
@@ -130,14 +144,14 @@ export async function kindsOf(map: GameMap, rest: Rest): Promise<Float32Array> {
                 if (other !== -1) {
                     nodes++;
 
-                    for (let kind = 0; kind < count; kind++) {
+                    for (let kind = first; kind < count; kind++) {
                         kinds[node * count + kind] +=
                             before[other * count + kind];
                     }
                 }
             }
 
-            for (let kind = 0; kind < count; kind++) {
+            for (let kind = first; kind < count; kind++) {
                 kinds[node * count + kind] /= nodes;
             }
 
@@ -453,7 +467,15 @@ class Corners {
         this.above[i] = y - ground.waterLevel(x, z);
 
         if (outside === 0) {
-            const { east, south } = ground.slope(x, z);
+            let { east, south } = ground.slope(x, z);
+            const hill = smoothstep(0.12, 0.5, Math.hypot(east, south));
+
+            for (const [perMeter, height] of hill > 0 ? GULLIES : []) {
+                const slope = noiseSlope(x * perMeter, z * perMeter);
+                east += hill * slope.east * perMeter * height;
+                south += hill * slope.south * perMeter * height;
+            }
+
             const length = Math.hypot(east, 1, south);
             this.normals.set(
                 [-east / length, 1 / length, -south / length],
@@ -533,35 +555,31 @@ function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
         hook: {
             vpars: 'attribute vec4 aKind; attribute float aAbove; varying vec4 vKind; varying float vAbove;',
             vert: 'vKind = aKind; vAbove = aAbove;',
-            pars:
-                'varying vec4 vKind; varying float vAbove; uniform vec2 uMap; uniform sampler2D tRock, tMud, tDry;\n' +
-                'float lumps(vec2 p){ return vn(p * .23) * 1.1 + vn(p * .61) * .5 + vn(p * 1.7) * .16; }',
+            pars: 'varying vec4 vKind; varying float vAbove; uniform vec2 uMap; uniform sampler2D tRock, tMud, tDry;',
             color: `{
                 float n = vn(vWp.xz * .05) * .6 + vn(vWp.xz * .4) * .4, up = normalize(vWn).y;
-                float big = smoothstep(40., 420., length(max(vec2(0.), max(-vWp.xz, vWp.xz - uMap))));
+                float big = smoothstep(0., 300., length(max(vec2(0.), max(-vWp.xz, vWp.xz - uMap))));
                 vec3 third = vec3(.33), mud = tri(tMud).rgb, dry = tri(tDry).rgb;
-                float grit = dot(dry, third) - .31, speck = vn(vWp.xz * .7) * .4 + vn(vWp.xz * 2.3) * .3 + vn(vWp.xz * 7.1) * .3;
+                float speck = vn(vWp.xz * .09) * .4 + vn(vWp.xz * .7) * .35 + vn(vWp.xz * 2.3) * .25;
                 // Noise moves the border between two kinds, so the grid does not show.
-                vec4 kind = smoothstep(.2, .8, vKind + (vn(vWp.xz * .13) * .35 + speck * .65 - .5) * 1.1);
-                // The scans keep their detail and take the colors of the art direction.
-                vec3 g = mix(diffuseColor.rgb * vec3(.9, 1.35, 1.2), vec3(.072, .096, .030) * (.4 + dot(diffuseColor.rgb, third) * 12.), .6) * mix(.88, .72, big);
-                g = mix(g, dry * vec3(.31, .325, .165), smoothstep(.3, .8, vn(vWp.xz * .06) * .4 + speck * .6 + grit * .6) * .7);
-                g = mix(g, mix(dry * vec3(.42, .40, .17), mud * vec3(.5, .56, .4), smoothstep(.35, .7, vn(vWp.xz * .16 + 7.) * .5 + speck * .5 - grit * .5)), kind.x * .85);
-                float bank = max(smoothstep(.9, .15, vAbove + (speck - .5) * .7), kind.z * .7);
-                g = mix(g, mud * vec3(.8, .76, .7), bank * .85);
+                vec4 kind = smoothstep(.2, .8, vKind + (speck - .5) * 1.1);
+                // Grass is gold in the valley and grey-green on the hills.
+                float high = max(big, smoothstep(3., 16., vAbove));
+                vec3 g = diffuseColor.rgb * mix(vec3(.54, .65, .28), vec3(.37, .50, .92), high);
+                g = mix(g, dry * mix(vec3(.56, .55, .29), vec3(.46, .53, .62), high), smoothstep(.3, .85, speck) * .75);
+                g = mix(g, mix(dry * vec3(.42, .40, .17), mud * vec3(.5, .56, .4), smoothstep(.35, .7, speck)), kind.x * .85);
+                float bank = max(smoothstep(.45, .05, vAbove + (n - .5) * .4), kind.z * .7);
+                g = mix(g, mud * vec3(1., .92, .8), bank * .85);
                 vec3 bp = vWp * .021, bt = texture2D(tRock, bp.zy).rgb * gW.x + texture2D(tRock, bp.xz).rgb * gW.y + texture2D(tRock, bp.xy).rgb * gW.z;
-                vec3 rk = mix(tri(tRock).rgb, bt, .3 + .7 * big);
+                vec3 rk = mix(tri(tRock).rgb, bt, .3 + .7 * big) * vec3(.54, .67, .94);
                 float grain = dot(rk, third);
-                rk = mix(rk * vec3(.72, .74, .76), grain * vec3(.70, .74, .76), .6);
-                g = mix(g, rk, max(smoothstep(.88, .72, up + (n - .5) * .22), kind.y * smoothstep(.98, .9, up)) * smoothstep(.4, 2., vAbove));
-                float snow = kind.w * smoothstep(.5, .74, up + (n - .5) * .2 + (grain - .3) * .5);
-                g = mix(g, vec3(.42, .46, .50), smoothstep(.38, .62, snow + (grain - .32) * 1.1));
+                g = mix(g, rk, smoothstep(.86, .66, up - kind.y * .04 + (n - .5) * .22) * smoothstep(.4, 2., vAbove));
+                float edge = vKind.w * (1. - vKind.w) * 4., cover = vKind.w + ((n - .5) * .8 + (speck - .5) * 1.2) * edge;
+                float snow = cover * smoothstep(.5, .74, up + (n - .5) * .2 + (grain - .3) * .5);
+                g = mix(g, vec3(.48, .495, .515), smoothstep(.25, .8, snow + (grain - .32) * 1.1));
                 g *= mix(.42, 1., smoothstep(-.1, .5, vAbove + (n - .5) * .3));
-                // Warm means kept: land that no beacon lights is cooler and duller.
-                diffuseColor.rgb = mix(g, vec3(dot(g, third)) * vec3(.88, .98, 1.06), .33);
+                diffuseColor.rgb = g;
             }`,
-            // Low lumps between the nodes, by light alone: the land stays where the map says.
-            norm: `{ float a = lumps(vWp.xz); ny.xy += vec2(a - lumps(vWp.xz + vec2(.6, 0.)), lumps(vWp.xz + vec2(0., .6)) - a) * .9; }`,
         },
     });
 }
