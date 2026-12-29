@@ -2059,15 +2059,9 @@ export async function build(canvas, { calm = false, onTime = () => {} } = {}) {
             mine = ++turn;
         if (!h) return;
         if (!loaded[name]) {
-            const keep = [
-                scene.environment,
-                scene.background,
-                scene.environmentRotation.clone(),
-                scene.backgroundRotation.clone(),
-                scene.environmentIntensity,
-                scene.backgroundIntensity,
-            ];
-            const s = await sky(scene, h.slug, {
+            // sky() writes to the scene it is given, so a slow load must not get the live one
+            const own = new THREE.Scene();
+            const s = await sky(own, h.slug, {
                 to: h.to,
                 sunPower: h.sun,
                 light: h.light,
@@ -2075,29 +2069,16 @@ export async function build(canvas, { calm = false, onTime = () => {} } = {}) {
                 shadow: 95,
                 map: 4096,
             });
-            s.visible = false;
             if (h.moon) s.color.set('#9fc0ff');
             loaded[name] = {
                 s,
                 set: [
-                    scene.environment,
-                    scene.environmentRotation.clone(),
-                    scene.environmentIntensity,
-                    scene.backgroundIntensity,
+                    own.environment,
+                    own.environmentRotation,
+                    own.environmentIntensity,
+                    own.backgroundIntensity,
                 ],
             };
-            if (keep[0]) {
-                [
-                    scene.environment,
-                    scene.background,
-                    ,
-                    ,
-                    scene.environmentIntensity,
-                    scene.backgroundIntensity,
-                ] = keep;
-                scene.environmentRotation.copy(keep[2]);
-                scene.backgroundRotation.copy(keep[3]);
-            }
         }
         if (mine !== turn) return;
         const { s, set } = loaded[name];
@@ -2106,6 +2087,7 @@ export async function build(canvas, { calm = false, onTime = () => {} } = {}) {
             sun.castShadow = false;
         }
         sun = s;
+        scene.add(sun, sun.target);
         sun.visible = sun.castShadow = true;
         scene.environment = scene.background = set[0];
         scene.environmentRotation.copy(set[1]);
