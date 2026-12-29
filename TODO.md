@@ -74,7 +74,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: a map can be saved, loaded and compared as identical.
 - [x] **0.2.3** Run the engine in a Web Worker and pass its state to the page.
       Done when: the page stays responsive while the engine runs at top speed.
-- [ ] **0.2.4** Render terrain in three.js with scanned ground, slopes and shorelines, and serve the scans from our own site.
+- [x] **0.2.4** Render terrain in three.js with scanned ground, slopes and shorelines, and serve the scans from our own site.
       Done when: a hand-made test map matches the approved art direction.
 - [ ] **0.2.5** Render the river with visible flow direction.
       Done when: upstream and downstream can be told apart at a glance.

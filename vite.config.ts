@@ -50,6 +50,7 @@ export default defineConfig({
             'resources/js/routes/**',
             'resources/js/wayfinder/**',
             'docs/kit/**',
+            'resources/js/game/render/look.js',
         ],
         options: {
             denyWarnings: true,
@@ -68,6 +69,7 @@ export default defineConfig({
             'composer.json',
             'docs/kit/**',
             'resources/js/components/ui/*',
+            'resources/js/game/render/look.js',
             'resources/views/mail/*',
         ],
         sortTailwindcss: {

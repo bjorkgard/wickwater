@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { MAP_SIZES } from '../sim/map';
+import { testValley } from '../sim/test-valley';
+import { Ground, SPACING } from './ground';
+
+describe.each(MAP_SIZES)('the ground at size %i', (size) => {
+    const map = testValley(size);
+    const ground = new Ground(map);
+    const nodes = Array.from({ length: size * size }, (_, node) => node);
+
+    it('passes through every node', () => {
+        const wrong = nodes.filter((node) => {
+            const { x, y, z } = ground.position(node);
+            const expected = map.height[node] / 10;
+
+            return (
+                Math.abs(ground.height(x, z) - expected) > 1e-9 ||
+                y !== expected
+            );
+        });
+
+        expect(wrong).toEqual([]);
+    });
+
+    it('finds the nearest node from anywhere around it', () => {
+        const reach = SPACING * 0.49;
+        const wrong = nodes.filter((node) => {
+            const { x, z } = ground.position(node);
+
+            return [0, 1, 2, 3, 4, 5, 6].some((turn) => {
+                const far = turn === 0 ? 0 : reach;
+
+                return (
+                    ground.nearestNode(
+                        x + Math.cos(turn) * far,
+                        z + Math.sin(turn) * far,
+                    ) !== node
+                );
+            });
+        });
+
+        expect(wrong).toEqual([]);
+    });
+});
+
+describe('the ground', () => {
+    const map = testValley(128);
+    const ground = new Ground(map);
+
+    it('puts all six neighbours at the same distance', () => {
+        const middle = ground.position(64 * 128 + 64);
+        const distances = [
+            64 * 128 + 65,
+            65 * 128 + 64,
+            65 * 128 + 63,
+            64 * 128 + 63,
+            63 * 128 + 63,
+            63 * 128 + 64,
+        ].map((node) => {
+            const { x, z } = ground.position(node);
+
+            return Math.hypot(x - middle.x, z - middle.z);
+        });
+
+        for (const distance of distances) {
+            expect(distance).toBeCloseTo(SPACING, 9);
+        }
+    });
+
+    it('is rounded between nodes and never jumps', () => {
+        const step = 0.01;
+        let largestJump = 0;
+        let largestBend = 0;
+
+        for (let line = 0; line < 20; line++) {
+            const z = 30 + line * 19.3;
+            let before = ground.height(10, z);
+            let slopeBefore = ground.slope(10, z).east;
+
+            for (let x = 10 + step; x < 490; x += step) {
+                const here = ground.height(x, z);
+                const slope = ground.slope(x, z).east;
+                largestJump = Math.max(largestJump, Math.abs(here - before));
+                largestBend = Math.max(
+                    largestBend,
+                    Math.abs(slope - slopeBefore),
+                );
+                before = here;
+                slopeBefore = slope;
+            }
+        }
+
+        // A slope of 2 rises 2 cm in this step; a facet would bend by tenths.
+        expect(largestJump).toBeLessThan(0.02);
+        expect(largestBend).toBeLessThan(0.01);
+    });
+
+    it('answers outside the map, without a cliff at the edge', () => {
+        const middle = ground.width / 2;
+        const edges = [
+            [0, middle, -1, 0],
+            [ground.width, middle, 1, 0],
+            [middle, 0, 0, -1],
+            [middle, ground.depth, 0, 1],
+        ];
+
+        for (const [x, z, east, south] of edges) {
+            const inside = ground.height(x - east * 3, z - south * 3);
+            const outside = ground.height(x + east * 3, z + south * 3);
+            expect(Math.abs(outside - inside)).toBeLessThan(5);
+        }
+
+        expect(ground.nearestNode(-50, -50)).toBe(0);
+        expect(ground.nearestNode(9999, 9999)).toBe(128 * 128 - 1);
+    });
+});
