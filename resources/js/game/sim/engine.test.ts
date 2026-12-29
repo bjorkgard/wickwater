@@ -115,6 +115,12 @@ describe('commands', () => {
         );
     });
 
+    it('of two players that mark the same node both count', () => {
+        const game = play(1, [mark({ player: 0 }), mark({ player: 1 })], 4);
+
+        expect([...game.marks]).toEqual([100, 100, -1, -1]);
+    });
+
     it('that are exact repeats are ignored', () => {
         const game = play(1, [mark(), mark(), mark()], 0);
 
