@@ -11,6 +11,11 @@ Current version: **0.0.0** (0.1.0 in progress)
 2. A task is finished when its "Done when" line is true and has been checked by running it.
 3. Tick the box and commit.
 4. When every task in a milestone is ticked, set the version to that milestone and tag it.
+5. In the same commit as a ticked task, update that milestone's count in the roadmap in `README.md`,
+   and tick the milestone there when it is complete.
+6. When a task changes what a player can see, add or retake images with `node docs/capture.mjs` and
+   move the feature to "What works today" in `README.md`.
+7. Replace sample images with real game images as soon as the game can show the same thing.
 
 ## Decisions
 
