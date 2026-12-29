@@ -28,7 +28,7 @@ Current version: **0.0.0** (0.1.0 in progress)
 | Opponents    | Humans online, with computer players filling empty seats. The campaign uses computer players.                                                    |
 | Progress     | Stored on the server per account, never only in the browser                                                                                      |
 | Map sizes    | Medium 128x128, large 192x192, huge 256x256 nodes                                                                                                |
-| Models       | Built in code as stylized low-poly geometry, so there are no outside art files to license                                                        |
+| Models       | Realistic. Shapes built in code, with CC0 surface scans and skies from Poly Haven, served from our own site. See `docs/art-direction.md`         |
 
 ### What makes it its own game
 
@@ -63,7 +63,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: a deliberately broken test makes it fail.
 - [x] **0.1.6** Pick the final game name and check that it is free to use.
       Done when: the name is in this file and in the app settings.
-- [ ] **0.1.7** Write the art direction: palette, type, light, building shapes and interface materials.
+- [x] **0.1.7** Write the art direction: palette, type, light, building shapes and interface materials.
       Done when: `docs/art-direction.md` exists and you have approved it.
 
 ## 0.2.0 A world on screen
@@ -74,7 +74,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: a map can be saved, loaded and compared as identical.
 - [ ] **0.2.3** Run the engine in a Web Worker and pass its state to the page.
       Done when: the page stays responsive while the engine runs at top speed.
-- [ ] **0.2.4** Render terrain in three.js with blended ground, slopes and shorelines.
+- [ ] **0.2.4** Render terrain in three.js with scanned ground, slopes and shorelines, and serve the scans from our own site.
       Done when: a hand-made test map matches the approved art direction.
 - [ ] **0.2.5** Render the river with visible flow direction.
       Done when: upstream and downstream can be told apart at a glance.
@@ -82,7 +82,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: it works with mouse, trackpad and touch.
 - [ ] **0.2.7** Add node picking with a hover marker.
       Done when: the correct node is picked on steep slopes and at every zoom level.
-- [ ] **0.2.8** Draw trees, rocks and reeds with instancing.
+- [ ] **0.2.8** Draw realistic trees, rocks and reeds with instancing, map squares and simpler far shapes.
       Done when: a huge map holds 60 frames per second on your computer.
 
 ## 0.3.0 Roads and carriers
