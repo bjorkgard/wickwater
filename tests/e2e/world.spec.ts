@@ -43,6 +43,23 @@ test('the visitor is told when the engine cannot start', async ({ page }) => {
     await expect(page.getByRole('button', { name: 'Pause' })).toBeDisabled();
 });
 
+test('the visitor is told when the browser refuses a worker', async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        window.Worker = class {
+            constructor() {
+                throw new Error('Refused');
+            }
+        } as unknown as typeof Worker;
+    });
+    await page.goto('/world');
+    await expect(
+        page.getByText('The valley stopped. Reload to try again.'),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pause' })).toBeDisabled();
+});
+
 test('the browser finds the same world as Node after 10,000 ticks', async ({
     page,
 }) => {

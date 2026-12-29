@@ -222,7 +222,11 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
                 aria-label="Test controls"
                 className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-shallows bg-glaze px-4 py-3 text-[15px]"
             >
-                <div role="group" aria-label="Speed" className="flex gap-3">
+                <div
+                    role="group"
+                    aria-label="Speed"
+                    className="flex flex-wrap gap-3"
+                >
                     {SPEEDS.map((choice) => (
                         <QuietButton
                             key={choice.label}

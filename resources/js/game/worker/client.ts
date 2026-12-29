@@ -7,7 +7,18 @@ export interface Sim {
 
 /** Starts the engine in its own thread. Call it in the browser only. */
 export function openSim(onReply: (reply: Reply) => void): Sim {
-    const worker = startWorker();
+    let worker: Worker;
+
+    try {
+        worker = startWorker();
+    } catch (error) {
+        // The caller does not have its Sim yet, so the bad news must wait.
+        queueMicrotask(() =>
+            onReply({ type: 'failed', message: String(error) }),
+        );
+
+        return { send: () => {}, stop: () => {} };
+    }
 
     worker.onmessage = ({ data }: MessageEvent<Reply>) => onReply(data);
     // Both a worker that cannot start and an error inside it end up here.

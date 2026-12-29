@@ -230,6 +230,15 @@ describe('runTo', () => {
         expect(sent('hash').map((reply) => reply.tick)).toEqual([0]);
     });
 
+    it('leaves a running engine paused', () => {
+        start();
+        runner.receive({ type: 'runTo', tick: 3 });
+        letPass(1000);
+
+        expect(tick()).toBe(3);
+        expect(runner.run()).toBeNull();
+    });
+
     it('can be paused on the way', () => {
         start(true);
         runner.receive({ type: 'runTo', tick: 1_000_000 });
