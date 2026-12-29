@@ -72,7 +72,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: two runs with the same seed and commands give the same hash after 10,000 ticks.
 - [x] **0.2.2** Add the map model: node grid, height, terrain type, water and resources.
       Done when: a map can be saved, loaded and compared as identical.
-- [ ] **0.2.3** Run the engine in a Web Worker and pass its state to the page.
+- [x] **0.2.3** Run the engine in a Web Worker and pass its state to the page.
       Done when: the page stays responsive while the engine runs at top speed.
 - [ ] **0.2.4** Render terrain in three.js with scanned ground, slopes and shorelines, and serve the scans from our own site.
       Done when: a hand-made test map matches the approved art direction.

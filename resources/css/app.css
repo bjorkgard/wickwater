@@ -59,6 +59,16 @@
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-ring: var(--sidebar-ring);
+
+    /* The game's own colors, from docs/art-direction.md. */
+    --color-deepwater: #0e2a33;
+    --color-glaze: #17424b;
+    --color-river: #2b6f77;
+    --color-shallows: #7db8ae;
+    --color-fog: #c9d6d3;
+    --color-soot: #1b1614;
+    --color-ember: #f0803c;
+    --color-tallow: #fff0cf;
 }
 
 :root {
