@@ -7,6 +7,7 @@ test('a visitor can create an account from the start page', async ({
     page.on('pageerror', (error) => errors.push(error.message));
 
     await page.goto('/');
+    await expect(page).toHaveTitle(/Wickwater/);
     await page.getByRole('link', { name: 'Register' }).click();
 
     await page.getByLabel('Name').fill('Test Player');
