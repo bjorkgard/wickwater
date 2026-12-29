@@ -17,7 +17,7 @@ Current version: **0.0.0** (0.1.0 in progress)
 | Area         | Decision                                                                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Originality  | Own name, tribes, story, maps, art, interface, text and music. Nothing copied or traced from an existing game.                                   |
-| Server       | Laravel, current stable version, with PostgreSQL and Redis                                                                                       |
+| Server       | Laravel, current stable version, with MySQL and Redis                                                                                            |
 | Frontend     | React and TypeScript through Inertia; three.js for the 3D scenes                                                                                 |
 | Accounts     | Laravel's own authentication from the React starter kit                                                                                          |
 | Realtime     | Laravel Reverb on the server, Laravel Echo in the browser                                                                                        |
@@ -52,13 +52,13 @@ Current version: **0.0.0** (0.1.0 in progress)
 
 - [x] **0.1.1** Create the git repository and install Laravel with the React starter kit.
       Done when: the start page loads locally and the included tests pass.
-- [ ] **0.1.2** Set up PostgreSQL, Redis and an example environment file.
+- [x] **0.1.2** Set up MySQL, Redis and an example environment file.
       Done when: migrations run on an empty database.
-- [ ] **0.1.3** Install Reverb and Echo.
+- [x] **0.1.3** Install Reverb and Echo.
       Done when: a test event sent by Laravel appears in an open browser.
-- [ ] **0.1.4** Set up tests and formatting: Pest, Vitest, Playwright, Pint, ESLint and TypeScript checks.
+- [x] **0.1.4** Set up tests and formatting: Pest, Vitest, Playwright, Pint, ESLint and TypeScript checks.
       Done when: one command runs everything and passes.
-- [ ] **0.1.5** Add continuous integration that runs the same command.
+- [x] **0.1.5** Add continuous integration that runs the same command.
       Done when: a deliberately broken test makes it fail.
 - [ ] **0.1.6** Pick the final game name and check that it is free to use.
       Done when: the name is in this file and in the app settings.
