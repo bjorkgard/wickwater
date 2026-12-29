@@ -58,7 +58,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: a test event sent by Laravel appears in an open browser.
 - [x] **0.1.4** Set up tests and formatting: Pest, Vitest, Playwright, Pint, ESLint and TypeScript checks.
       Done when: one command runs everything and passes.
-- [ ] **0.1.5** Add continuous integration that runs the same command.
+- [x] **0.1.5** Add continuous integration that runs the same command.
       Done when: a deliberately broken test makes it fail.
 - [ ] **0.1.6** Pick the final game name and check that it is free to use.
       Done when: the name is in this file and in the app settings.
