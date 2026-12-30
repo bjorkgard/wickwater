@@ -3,7 +3,7 @@
 Wickwater is an original settlement-building game for the browser. Players guide a tribe down a great
 river, build roads, keep goods moving, and relight the old beacons that hold back the dark.
 
-Current version: **0.0.0** (0.1.0 in progress)
+Current version: **0.2.0**
 
 ## How to use this file
 
