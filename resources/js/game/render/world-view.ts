@@ -134,7 +134,8 @@ export async function createWorldView(
     };
     canvas.addEventListener('webglcontextlost', lose);
 
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    const sharpness = Math.min(devicePixelRatio, 1.5);
+    renderer.setPixelRatio(sharpness);
     renderer.info.autoReset = false;
 
     const view = new MapCamera(ground, calm, canvas);
@@ -221,12 +222,14 @@ export async function createWorldView(
     nowhere.dispose();
     plain.dispose();
 
+    // Below 1 already when the browser is zoomed out.
+    const lower = Math.min(1, sharpness);
     const quality = new Quality(
         [
-            () => renderer.setPixelRatio(1),
+            () => renderer.setPixelRatio(lower),
             () => (look.o.steps = 6),
             () => plants.thin(),
-            () => renderer.setPixelRatio(0.8),
+            () => renderer.setPixelRatio(0.8 * lower),
         ],
         performance.now() + SETTLE,
     );
