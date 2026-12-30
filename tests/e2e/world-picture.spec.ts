@@ -10,7 +10,12 @@ import {
     pickedNode,
     spot,
 } from './valley';
-import { openCanvas, openWorkbench, serveModules } from './workbench';
+import {
+    holdFrames,
+    openCanvas,
+    openWorkbench,
+    serveModules,
+} from './workbench';
 
 declare global {
     interface Window {
@@ -209,6 +214,32 @@ test('the visitor is told when the picture is lost while it loads', async ({
     await expect(lost).toBeVisible();
 });
 
+for (const { screen, sharpness } of [
+    { screen: 1.5, sharpness: [1.5, 1, 1, 1, 0.8] },
+]) {
+    test.describe(`with ${screen} pixels per CSS pixel`, () => {
+        test.use({ deviceScaleFactor: screen });
+
+        test('only a slow picture that is seen gets less sharp', async ({
+            page,
+        }) => {
+            const server = await serveModules();
+
+            try {
+                await holdFrames(page);
+                await openWorkbench(page, server, 128);
+                const seen = await page.evaluate(countSlowFrames);
+                expect(seen.whileSettling).toBe(0);
+                expect(seen.afterHiding).toBe(0);
+                expect(seen.whileHidden).toBe(0);
+                expect(seen.sharpness).toEqual(sharpness);
+            } finally {
+                await server.close();
+            }
+        });
+    });
+}
+
 test('leaving the valley frees all graphics memory', async ({ page }) => {
     const server = await serveModules();
 
@@ -402,6 +433,53 @@ async function watchContexts(page: Page, losesPicture = false): Promise<void> {
             return context;
         };
     }, losesPicture);
+}
+
+/**
+ * Runs in the page, with held frames: the quality steps taken at each stage, and
+ * the canvas pixels per CSS pixel at first and after each step.
+ */
+function countSlowFrames() {
+    const bench = window.workbench;
+    const canvas = document.querySelector('canvas')!;
+    const { stats } = bench.view;
+    const show = (visibilityState: DocumentVisibilityState) => {
+        Object.defineProperty(document, 'visibilityState', {
+            value: visibilityState,
+            configurable: true,
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const sharpness = [canvas.width / canvas.clientWidth];
+    bench.drawsNothing = true;
+
+    // Three slow counts within the first seconds.
+    window.runFrames(181, 22);
+    const whileSettling = stats.step;
+    window.runFrames(1, 100_000);
+    window.runFrames(120, 16);
+
+    for (let round = 0; round < 10; round++) {
+        show('hidden');
+        // The first frame after two hidden seconds, and the rest of half a second.
+        show('visible');
+        window.runFrames(1, 2000);
+        window.runFrames(29, 16);
+    }
+
+    const afterHiding = stats.step;
+    // Some browsers draw a hidden page about once per second.
+    show('hidden');
+    window.runFrames(300, 1000);
+    const whileHidden = stats.step;
+    show('visible');
+
+    for (let step = 1; step <= 4; step++) {
+        window.runFrames(181, 2000);
+        sharpness.push(canvas.width / canvas.clientWidth);
+    }
+
+    return { whileSettling, afterHiding, whileHidden, sharpness };
 }
 
 /** Runs in the page: how many pixels of a square differ clearly. */

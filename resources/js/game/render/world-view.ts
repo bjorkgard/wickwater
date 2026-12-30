@@ -221,16 +221,18 @@ export async function createWorldView(
     nowhere.dispose();
     plain.dispose();
 
-    const quality = new Quality([
-        () => renderer.setPixelRatio(1),
-        () => (look.o.steps = 6),
-        () => plants.thin(),
-        () => renderer.setPixelRatio(0.8),
-    ]);
-    const settled = performance.now() + SETTLE;
+    const quality = new Quality(
+        [
+            () => renderer.setPixelRatio(1),
+            () => (look.o.steps = 6),
+            () => plants.thin(),
+            () => renderer.setPixelRatio(0.8),
+        ],
+        performance.now() + SETTLE,
+    );
+    const restartCount = () => quality.restart();
+    document.addEventListener('visibilitychange', restartCount);
     const stats = { fps: 0, step: 0, frames: 0, drawCalls: 0, triangles: 0 };
-    let counted = 0;
-    let countedSince = performance.now();
     renderer.setAnimationLoop((now) => {
         renderer.shadowMap.needsUpdate = stats.frames % 3 === 0;
         renderer.info.reset();
@@ -248,16 +250,10 @@ export async function createWorldView(
         stats.drawCalls = renderer.info.render.calls;
         stats.triangles = renderer.info.render.triangles;
 
-        if (++counted === 60) {
-            const fps = 60000 / (now - countedSince);
-            stats.fps = Math.round(fps);
-            counted = 0;
-            countedSince = now;
-
-            if (now > settled && document.visibilityState === 'visible') {
-                quality.measure(fps);
-                stats.step = quality.step;
-            }
+        if (document.visibilityState === 'visible') {
+            quality.frame(now);
+            stats.fps = quality.fps;
+            stats.step = quality.step;
         }
     });
 
@@ -275,6 +271,7 @@ export async function createWorldView(
         stats,
         dispose: () => {
             canvas.removeEventListener('webglcontextlost', lose);
+            document.removeEventListener('visibilitychange', restartCount);
             resizes.disconnect();
             renderer.setAnimationLoop(null);
             view.dispose();

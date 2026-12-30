@@ -23,11 +23,15 @@ export interface Workbench {
     picked: number[];
     /** Runs before every frame, and may put the eye anywhere. */
     fly: ((camera: MapCamera, now: number) => void) | null;
+    /** Skips the slow part of a frame, for tests that only count frames. */
+    drawsNothing: boolean;
 }
 
 declare global {
     interface Window {
         workbench: Workbench;
+        /** Only there after `holdFrames`. */
+        runFrames: (count: number, milliseconds: number) => void;
     }
 }
 
@@ -63,6 +67,24 @@ export async function openCanvas(
         }),
     );
     await page.goto(url);
+}
+
+/**
+ * Frames of the page wait until the test runs them, and it tells how long each
+ * one took. The clock of the frames starts at 0. Call it before the page opens.
+ */
+export function holdFrames(page: Page): Promise<unknown> {
+    return page.addInitScript(() => {
+        const waiting: FrameRequestCallback[] = [];
+        let now = 0;
+        window.requestAnimationFrame = (run) => waiting.push(run);
+        window.runFrames = (count, milliseconds) => {
+            for (let i = 0; i < count; i++) {
+                now += milliseconds;
+                waiting.splice(0).forEach((run) => run(now));
+            }
+        };
+    });
 }
 
 /** Opens the picture over the whole window, with the engine beside it. */
@@ -121,7 +143,10 @@ export async function openWorkbench(
         const render = looks.render;
         looks.render = function () {
             bench.memory = this.renderer.info.memory;
-            render.call(this);
+
+            if (!bench.drawsNothing) {
+                render.call(this);
+            }
         };
 
         await new Promise<void>((resolve, reject) => {
