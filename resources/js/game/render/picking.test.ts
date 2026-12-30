@@ -7,7 +7,7 @@ import {
 import type { Mesh } from 'three';
 import { beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { testValley } from '../sim/test-valley';
-import { Ground } from './ground';
+import { DROP, Ground } from './ground';
 import type { Files } from './look.js';
 import { Marker, Picking, pickNode, squaresOn, visibleHeight } from './picking';
 import { createTerrain, squaresOf } from './terrain';
@@ -229,6 +229,19 @@ describe('picking', () => {
             .add(behind)
             .setY(ridge.y - 20);
         expect(look(from, inside)).toBe(-1);
+    });
+
+    it('finds nothing behind the sea outside the map', () => {
+        const from = new Vector3(330, 19, 505);
+
+        for (const z of [449, ground.depth + 1]) {
+            expect(look(from, new Vector3(291, -DROP, z))).toBe(-1);
+        }
+
+        // One meter further the sea lies on the map.
+        const { depth } = ground;
+        const node = look(from, new Vector3(291, -DROP, depth - 1));
+        expect(node).toBe(ground.nearestNode(291, depth - 1));
     });
 });
 

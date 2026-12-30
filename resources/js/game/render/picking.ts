@@ -30,6 +30,9 @@ const LIFT = 0.15;
 /** Markers get one size larger for each of these meters, or they would fade. */
 const GROW_EVERY = 130;
 
+/** Meters that the triangles of a bank may lie below the drawn water. */
+const BANK_DIP = 0.1;
+
 const TALLOW = '#FFF0CF';
 const SOOT = '#1B1614';
 
@@ -95,7 +98,7 @@ function stripsOf(square: Mesh): Mesh[] {
 
 /**
  * The node nearest to what is seen at a point of the picture, or -1 when that
- * is the sky or land outside the map. The point goes from -1 to 1 both ways.
+ * is the sky or lies outside the map. The point goes from -1 to 1 both ways.
  */
 export function pickNode(
     point: Vector2,
@@ -113,13 +116,19 @@ export function pickNode(
         false,
     );
 
-    return hit && !isBehindMountain(eye.position, hit.point, ground)
+    return hit && !isHiddenOutside(eye.position, hit.point, ground)
         ? ground.nearestNode(hit.point.x, hit.point.z)
         : -1;
 }
 
-/** Whether land outside the map hides a point on it. */
-function isBehindMountain(from: Vector3, to: Vector3, ground: Ground): boolean {
+/** Whether land or water outside the map hides what a ray first meets on it. */
+function isHiddenOutside(from: Vector3, to: Vector3, ground: Ground): boolean {
+    // Water on the map would have been met before its bed, so this ray went into
+    // the water outside.
+    if (ground.waterLevel(to.x, to.z) - DROP - BANK_DIP > to.y) {
+        return true;
+    }
+
     const point = new Vector3();
     const steps = Math.ceil(from.distanceTo(to) / SPACING);
 
