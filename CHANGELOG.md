@@ -15,7 +15,7 @@ A world on screen: a 3D river valley that you can explore at `/world`, without l
 - Three map sizes: medium, large and huge.
 - A simulation engine that gives the same result every time for the same seed and commands. It runs in the background, so the page stays responsive.
 - Lower picture quality in steps when the game runs too slowly.
-- A clear message when the browser cannot show the valley, with a way to try again.
+- A clear message when the browser cannot show the valley.
 
 ### Known limits
 

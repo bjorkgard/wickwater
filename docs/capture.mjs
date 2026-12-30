@@ -1,5 +1,6 @@
 // Retakes the README images: `node docs/capture.mjs` from the repository root.
-// Needs PHP, Playwright's Chromium, a real GPU and the internet (fonts, three.js, scans).
+// Needs PHP, Playwright's Chromium, a real GPU, a fresh `npm run build` and the internet (fonts,
+// three.js, scans).
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
@@ -17,16 +18,23 @@ const SHOTS = [
 ];
 
 const URL = 'http://127.0.0.1:8013/art-direction-sample.html';
+const GAME = 'http://127.0.0.1:8014/world';
 const OUT = 'docs/images';
 
-const server = spawn('php', ['-S', '127.0.0.1:8013', '-t', 'docs'], {
-    stdio: ['ignore', 'ignore', 'pipe'],
-});
+const servers = [];
 let browser;
 
-try {
-    // Wait for our own server to say it started, so a busy port fails here.
-    await new Promise((resolve, reject) => {
+/** Waits for our own server to say it started, so a busy port fails here. */
+function serve(port, folder, ...router) {
+    const server = spawn('php', ['-S', `127.0.0.1:${port}`, ...router], {
+        cwd: folder,
+        stdio: ['ignore', 'ignore', 'pipe'],
+        // The game page needs no database for a visitor.
+        env: { ...process.env, SESSION_DRIVER: 'array', CACHE_STORE: 'array' },
+    });
+    servers.push(server);
+
+    return new Promise((resolve, reject) => {
         let log = '';
         server.on('error', reject);
         server.on('exit', () => reject(new Error(`php -S stopped: ${log}`)));
@@ -38,6 +46,15 @@ try {
             }
         });
     });
+}
+
+try {
+    await serve(8013, 'docs');
+    await serve(
+        8014,
+        'public',
+        '../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php',
+    );
 
     browser = await chromium.launch({
         channel: 'chromium',
@@ -92,6 +109,23 @@ try {
         ]);
     }
 
+    // The game itself, as it opens. The buttons under it are left out.
+    await page.goto(GAME);
+    await page.locator('canvas').waitFor({ timeout: 120_000 });
+    await page
+        .getByText('Opening the valley')
+        .waitFor({ state: 'hidden', timeout: 120_000 });
+
+    if (await page.getByRole('alert').count()) {
+        throw new Error(await page.getByRole('alert').innerText());
+    }
+
+    await page.waitForTimeout(5000);
+    images.push([
+        `${OUT}/game-valley.jpg`,
+        await page.locator('canvas').screenshot({ type: 'jpeg', quality: 85 }),
+    ]);
+
     if (errors.length) {
         throw new Error(`Page errors: ${errors.join('; ')}`);
     }
@@ -107,6 +141,6 @@ try {
     try {
         await browser?.close();
     } finally {
-        server.kill();
+        servers.forEach((server) => server.kill());
     }
 }

@@ -7,7 +7,8 @@ beacon holds the land around it, and it stays lit only as long as you keep bring
 ![A Terrace Clans settlement at dusk around a lit beacon, with the title, a lamp oil panel and buttons for tribe and time of day](docs/images/valley-dusk.jpg)
 
 > [!IMPORTANT]
-> **The game cannot be played yet.** Every image on this page shows the
+> **The game cannot be played yet.** You can explore an empty valley, shown under
+> [What works today](#what-works-today). Every other image on this page shows the
 > [art direction sample](docs/art-direction-sample.html), a moving 3D picture of how the game is
 > meant to look. It is not gameplay.
 
@@ -76,6 +77,12 @@ The names are working names.
 
 ## What works today
 
+![A river valley in the game by day, with forest, grass, reeds and hills](docs/images/game-valley.jpg)
+
+- A 3D river valley at `/world`, open without an account. You can pan, zoom and rotate the camera,
+  and click to mark a spot. Add `?size=large` or `?size=huge` for a larger map.
+- The simulation engine behind it, which runs in a Web Worker and gives the same result every time
+  for the same seed and commands.
 - Accounts from the Laravel React starter kit: registration, login, email verification, password
   reset, two-factor authentication, passkeys and settings pages.
 - The realtime connection between Laravel Reverb and Laravel Echo.
@@ -90,7 +97,7 @@ A box is ticked when every task in that milestone is done. The single tasks are 
 [TODO.md](TODO.md).
 
 - [x] **0.1.0 Foundation** (7 of 7): project, accounts, realtime, checks, name and art direction.
-- [ ] **0.2.0 A world on screen** (0 of 8): the simulation engine, terrain, river and camera.
+- [x] **0.2.0 A world on screen** (8 of 8): the simulation engine, terrain, river and camera.
 - [ ] **0.3.0 Roads and carriers** (0 of 8): roads, goods on the move and a first online test.
 - [ ] **0.4.0 A working economy** (0 of 10): buildings, production chains, barges and the in-game interface.
 - [ ] **0.5.0 Borders and conflict** (0 of 7): beacons, borders, wardens and winning.
@@ -104,17 +111,18 @@ A box is ticked when every task in that milestone is done. The single tasks are 
 
 ## How it is built
 
-- **Engine (planned):** one TypeScript simulation with no rendering code, run in a Web Worker.
-- **Determinism (planned):** integer math, seeded random numbers and fixed ticks, so the same seed
+- **Engine:** one TypeScript simulation with no rendering code, run in a Web Worker.
+- **Determinism:** integer math, seeded random numbers and fixed ticks, so the same seed
   and commands always give the same game.
 - **Online model (planned):** browsers send commands to Laravel, the server gathers them into
   numbered turns, and every browser simulates the same turns.
 - **Stack:** Laravel with MySQL, Redis and Reverb; React and TypeScript through Inertia. three.js
-  draws the 3D sample and will draw the game.
+  draws the 3D sample and the game.
 
 ## Run it locally
 
-This runs the current app, which is accounts and starter pages, not a game.
+This runs the current app: accounts, starter pages and the valley at `/world`. There is no game to
+play yet.
 
 You need PHP 8.5 with the Redis extension, Composer, Node 22.18 or newer, MySQL and Redis.
 
