@@ -1,54 +1,311 @@
-// PERSON: a clothed human with bones, 1.8 m, facing +z, feet at y = 0. Each garment is its own shape, so collars, hems and cuffs are real edges.
+// PERSON: a human body with bones, 1.8 m, facing +z, feet at y = 0. Clothes come from outside as shapes of their own (see clothes.js),
+// so hems, collars and cuffs are real edges. The head, hands and bones come from the "make it realistic" guide (free to use).
 import * as THREE from 'three';
-import { sculpt, smin, smax, rbox, caps, ell, noise, clamp, mix, len } from './sculpt.js';
-const J = { hips: [0, .96, 0], spine: [0, 1.12, -.005], chest: [0, 1.30, -.01], neck: [0, 1.50, -.015], head: [0, 1.60, .01] };
-for (const [s, k] of [[1, 'L'], [-1, 'R']]) Object.assign(J, { ['arm' + k]: [s * .175, 1.44, -.01], ['fore' + k]: [s * .245, 1.17, -.015], ['hand' + k]: [s * .295, .925, .02], ['leg' + k]: [s * .095, .93, 0], ['shin' + k]: [s * .105, .50, .01], ['foot' + k]: [s * .11, .085, -.02] });
-const PARENT = { spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' }; for (const k of 'LR') Object.assign(PARENT, { ['arm' + k]: 'chest', ['fore' + k]: 'arm' + k, ['hand' + k]: 'fore' + k, ['leg' + k]: 'hips', ['shin' + k]: 'leg' + k, ['foot' + k]: 'shin' + k });
-const NAMES = Object.keys(J), TIP = { head: [0, 1.78, .01], handL: [.31, .80, .03], handR: [-.31, .80, .03], footL: [.115, .03, .15], footR: [-.115, .03, .15] };
-const end = (b) => TIP[b] || J[NAMES.find((c) => PARENT[c] === b && c.slice(-1) === b.slice(-1))] || J[NAMES.find((c) => PARENT[c] === b)];
-// mats = { skin, coat, trousers, boots, hair, soles } (three.js materials). Leave boots out for dark leather; never give them the colour of the trousers, or the person looks barefoot. o = { hood, thin, seed, detail: 1 close, 2 far away }
-export function person(mats, o = {}) {
-  const sd = o.seed || 0, th = o.thin ? .9 : 1, fold = (x, y, z, a, f) => (noise(x * f + sd, y * f * .55, z * f) - .5) * a + (noise(x * f * 2.3, y * f * 1.1 + sd, z * f * 2.3) - .5) * a * .45;
-  const headF = (x, y, z) => { const a = Math.abs(x); let d = ell(x, y - 1.685, z - .005, .076, .098, .096); d = smin(d, ell(x, y - 1.612, z - .032, .052, .055, .058), .045);
-    d = smin(d, caps(x, y, z, [0, 1.682, .092], [0, 1.650, .112], .009, .014), .018); d = smin(d, ell(a - .03, y - 1.703, z - .083, .028, .010, .016), .02); d = smax(d, -ell(a - .031, y - 1.686, z - .108, .017, .012, .016), .014);   // nose, brow, eye sockets
-    d = smin(d, ell(x, y - 1.622, z - .088, .024, .008, .010), .012); d = smin(d, ell(a - .077, y - 1.675, z + .005, .010, .030, .020), .010); return smin(d, caps(x, y, z, [0, 1.60, -.01], [0, 1.44, -.015], .052, .062), .03); };
-  const handF = (x, y, z, k) => { const s = k === 'L' ? 1 : -1, X = x * s; let d = ell(X - .302, y - .885, z - .024, .020, .052, .040); for (let f = 0; f < 4; f++) d = smin(d, caps(X, y, z, [.304, .85, -.006 + f * .021], [.297 - .004 * f, .775 + Math.abs(f - 1.4) * .009, .004 + f * .019], .0105, .0075), .008); d = smin(d, caps(X, y, z, [.296, .895, .056], [.284, .835, .080], .012, .009), .012); return smin(d, caps(X, y, z, [.262, 1.06, -.005], [.296, .925, .02], .040, .026), .02); };
-  const torso = (x, y, z, g) => { let d = ell(x, y - 1.31, z + .005, .165 * th + g, .22 + g, .115 * th + g); d = smin(d, ell(x, y - 1.06, z, .145 * th + g, .19 + g, .105 * th + g), .08); return smin(d, caps(Math.abs(x), y, z, [.05, 1.475, -.02], [.17, 1.435, -.012], .05 + g, .058 + g), .05); };
-  const arm = (x, y, z, k, g) => { const s = k === 'L' ? 1 : -1, X = x * s; return smin(caps(X, y, z, [.175, 1.43, -.01], [.245, 1.17, -.015], .056 * th + g, .044 + g), caps(X, y, z, [.245, 1.17, -.015], [.292, .945, .016], .044 + g, .033 + g), .02); };
-  const leg = (x, y, z, k, g) => { const s = k === 'L' ? 1 : -1, X = x * s; return smin(caps(X, y, z, [.092, .90, 0], [.105, .50, .008], .083 * th + g, .054 + g), caps(X, y, z, [.105, .50, .008], [.11, .10, -.02], .054 + g, .040 + g), .02); };
-  const crease = (x, y, z, f) => Math.pow(1 - Math.abs(noise(x * f + sd, y * f * .6, z * f + 7) * 2 - 1), 3);                                          // sharp cloth folds
-  const coat = (x, y, z) => { const a = Math.abs(x); let d = torso(x, y, z, .012); d = smin(d, rbox(x, y - .95, z, .172 * th, .16, .132 * th, .11), .06); d = smin(d, Math.min(arm(x, y, z, 'L', .013), arm(x, y, z, 'R', .013)), .024);
-    const wrist = clamp((1.10 - y) / .15) * clamp((a - .2) / .04), elbow = clamp(1 - Math.abs(y - 1.18) / .12) * clamp((a - .17) / .05), waist = clamp(1 - Math.abs(y - .98) / .16); d += fold(x, y, z, .008, 14) - crease(x, y, z, 13) * (.004 + .009 * wrist + .009 * elbow + .006 * waist);
-    d = smin(d, Math.max(Math.abs(Math.hypot(x, (z + .012) * .95) - .078 - (y - 1.5) * .25) - .011, Math.abs(y - 1.515) - .035), .012);              // collar
-    if (o.hood) { const h = ell(x, y - 1.675, z + .02, .122, .158, .135) - crease(x, y, z, 16) * .006; d = smin(d, smax(smax(h, -(h + .02), .006), z - .062 + (y - 1.68) * .10, .008), .03); }
-    else d = smin(d, smax(ell(x, y - 1.47, z + .085, .115, .062, .060), .02 - Math.hypot(x, y - 1.50) + .02, .02), .02);                             // hood lying on the back
-    if (y < .885) d -= .006;                                                                                                                           // waistband
-    d = smin(d, rbox(a - .095, y - 1.00, z - .118 * th, .052, .062, .010, .008), .006); if (z > 0 && !(o.hood && y > 1.5)) d = smax(d, .003 - a, .005);   // pockets, zip line
-    d = smax(d, .835 + .008 * noise(x * 20, 0, z * 20) - y, .008); return a > .235 ? smax(d, .955 - y, .006) : d; };
-  const trousers = (x, y, z) => { let d = Math.min(leg(x, y, z, 'L', .012), leg(x, y, z, 'R', .012)); d = smin(d, ell(x, y - .94, z, .140 * th, .12, .105 * th), .05); d += .014 * clamp((y - .84) / .06) + fold(x, y, z, .007, 17) - crease(x, y, z, 14) * (.004 + .012 * clamp((.30 - y) / .2) + .009 * clamp(1 - Math.abs(y - .5) / .12)); return smax(smax(d, .108 + .012 * clamp((z + .02) / .08) - y, .006), y - 1.05, .006); };
-  const boots = (x, y, z) => { const X = Math.abs(x) - .11; let d = smin(ell(X, y - .055, z - .075, .049, .055, .115), caps(X, y, z, [0, .07, -.03], [0, .17, -.015], .047, .038), .04); d = smax(d, y - .16, .006); return smax(d, .018 - y, .003); };
-  const soles = (x, y, z) => { const X = Math.abs(x) - .11, o = smin(ell(X, 0, z - .078, .049, 1, .117), len(X, z + .030) - .049, .035) - .003; return smax(smax(o, Math.abs(y - .013) - .013, .004), -rbox(X, y, z - .012, .08, .008, .020, .004), .003); };
-  const hair = (x, y, z) => { let d = ell(x, y - 1.70, z + .012, .087, .100, .100) + (noise(x * 55, y * 22, z * 55) - .5) * .014; return smax(d, (z - .052) * .8 + (1.725 - y) * .95, .012); };
-  const bones = {}, list = NAMES.map((n) => { const b = bones[n] = new THREE.Bone(); b.name = n; return b; });
-  for (const n of NAMES) { const p = PARENT[n], a = J[n], q = p ? J[p] : [0, 0, 0]; bones[n].position.set(a[0] - q[0], a[1] - q[1], a[2] - q[2]); if (p) bones[p].add(bones[n]); }
-  const root = new THREE.Group(); root.add(bones.hips); root.updateMatrixWorld(true); const skeleton = new THREE.Skeleton(list);
-  const add = (f, lo, hi, cell, mat) => { const g = sculpt(f, lo, hi, cell * (o.detail || 1)), p = g.attributes.position, si = [], sw = [], uv = [];
-    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); let w = NAMES.map((n, k) => { const side = n.slice(-1); if ((side === 'L' && x < -.01) || (side === 'R' && x > .01)) return [k, 0]; const e = end(n), d = Math.max(.004, caps(x, y, z, J[n], e, 0, 0) - (/hips|spine|chest/.test(n) ? .07 : /leg/.test(n) ? .03 : 0)); return [k, d ** -5]; }).sort((a, b) => b[1] - a[1]).slice(0, 4); const s = w.reduce((a, b) => a + b[1], 0); si.push(...w.map((a) => a[0])); sw.push(...w.map((a) => a[1] / s)); uv.push(Math.atan2(x - Math.sign(x) * (Math.abs(x) > .21 ? .27 : 0), z) * .16, y); }
-    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); const m = new THREE.SkinnedMesh(g, mat); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.bind(skeleton, new THREE.Matrix4()); root.add(m); return m; };
-  add(headF, [-.12, 1.42, -.13], [.12, 1.82, .16], .0075, mats.skin); for (const k of 'LR') { const s = k === 'L' ? 1 : -1; add((x, y, z) => handF(x, y, z, k), s > 0 ? [.21, .74, -.07] : [-.36, .74, -.07], s > 0 ? [.36, 1.08, .12] : [-.21, 1.08, .12], .0075, mats.skin); }
-  add(coat, [-.40, .76, -.20], [.40, 1.88, .20], .0125, mats.coat); add(trousers, [-.24, .04, -.16], [.24, 1.08, .16], .0125, mats.trousers); add(boots, [-.19, -.03, -.13], [.19, .22, .22], .011, mats.boots || new THREE.MeshStandardMaterial({ color: '#17130f', roughness: .45 })); add(soles, [-.19, -.02, -.13], [.19, .05, .24], .008, mats.soles || new THREE.MeshStandardMaterial({ color: '#0a0a0a', roughness: .85 }));
-  if (!o.hood) { const h = add(hair, [-.12, 1.56, -.14], [.12, 1.84, .12], .0085, mats.hair), n = o.detail > 1 ? 4 : 14; for (let i = 1; i <= n; i++) { const m = mats.hair.clone(), k = i / n; m.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vH;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvH = position; transformed += (normal + vec3(0., -.55, -.25) * ${k.toFixed(3)}) * ${(k * .013).toFixed(5)};`);   // short hair: thin shells full of holes
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vH;').replace('#include <map_fragment>', `vec3 hc = floor(vH * vec3(620., 260., 620.)); float hr = fract(sin(dot(hc, vec3(12.99, 78.23, 37.72))) * 43758.5); if (hr < ${(k * .92).toFixed(3)}) discard; diffuseColor.rgb *= ${(.55 + k * .8).toFixed(3)} * (.8 + .4 * hr);`); }; m.customProgramCacheKey = () => 'hair' + i + '/' + n; const q = new THREE.SkinnedMesh(h.geometry, m); q.frustumCulled = false; q.receiveShadow = true; q.bind(skeleton, new THREE.Matrix4()); root.add(q); } }
-  return { root, bones };        // many people: build 3 or 4, then copy them with SkeletonUtils.clone(root) from three/addons (shares the shapes)
-  // move it with bones.armL.rotation etc. Walk: legL.x = -sin(t)*.5, shinL.x = max(0, sin(t+.9))*.9, armL.x = +sin(t)*.4, hips.position.y -= abs(sin(t))*.02, spine leans forward .06
+import { sculpt, smin, smax, caps, ell, noise, clamp } from './sculpt.js';
+
+const J = {
+    hips: [0, 0.96, 0],
+    spine: [0, 1.12, -0.005],
+    chest: [0, 1.3, -0.01],
+    neck: [0, 1.5, -0.015],
+    head: [0, 1.6, 0.01],
+};
+for (const [s, k] of [
+    [1, 'L'],
+    [-1, 'R'],
+])
+    Object.assign(J, {
+        ['arm' + k]: [s * 0.175, 1.44, -0.01],
+        ['fore' + k]: [s * 0.245, 1.17, -0.015],
+        ['hand' + k]: [s * 0.295, 0.925, 0.02],
+        ['leg' + k]: [s * 0.095, 0.93, 0],
+        ['shin' + k]: [s * 0.105, 0.5, 0.01],
+        ['foot' + k]: [s * 0.11, 0.085, -0.02],
+    });
+const PARENT = { spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' };
+for (const k of 'LR')
+    Object.assign(PARENT, {
+        ['arm' + k]: 'chest',
+        ['fore' + k]: 'arm' + k,
+        ['hand' + k]: 'fore' + k,
+        ['leg' + k]: 'hips',
+        ['shin' + k]: 'leg' + k,
+        ['foot' + k]: 'shin' + k,
+    });
+const NAMES = Object.keys(J),
+    TIP = {
+        head: [0, 1.78, 0.01],
+        handL: [0.31, 0.8, 0.03],
+        handR: [-0.31, 0.8, 0.03],
+        footL: [0.115, 0.03, 0.15],
+        footR: [-0.115, 0.03, 0.15],
+    };
+const end = (b) =>
+    TIP[b] ||
+    J[NAMES.find((c) => PARENT[c] === b && c.slice(-1) === b.slice(-1))] ||
+    J[NAMES.find((c) => PARENT[c] === b)];
+
+/** The body as distances. `g` makes a part thicker, which is how clothes are made from it. */
+export function body({ woman = false, seed = 0 } = {}) {
+    const th = woman ? 0.88 : 1,
+        torso = (x, y, z, g = 0) => {
+            const a = Math.abs(x);
+            let d = ell(x, y - 1.31, z + 0.005, 0.165 * th + g, 0.22 + g, 0.115 * th + g);
+            d = smin(d, ell(x, y - 1.06, z, (woman ? 0.128 : 0.145) + g, 0.19 + g, (woman ? 0.094 : 0.105) + g), 0.08);
+            if (woman) d = smin(d, ell(a - 0.062, y - 1.3, z - 0.075, 0.056 + g, 0.06 + g, 0.034 + g), 0.065);
+            // Shoulders slope down from the neck
+            return smin(d, caps(a, y, z, [0.03, 1.492, -0.022], [woman ? 0.148 : 0.165, 1.422, -0.014], 0.047 + g, (woman ? 0.047 : 0.056) + g), 0.05);
+        },
+        arm = (x, y, z, g = 0) => {
+            const X = Math.abs(x);
+            return smin(
+                caps(X, y, z, [0.175, 1.43, -0.01], [0.245, 1.17, -0.015], 0.052 * th + g, 0.041 * th + g),
+                caps(X, y, z, [0.245, 1.17, -0.015], [0.292, 0.945, 0.016], 0.041 * th + g, 0.029 + g),
+                0.02,
+            );
+        },
+        leg = (x, y, z, g = 0) => {
+            const X = Math.abs(x);
+            let d = smin(
+                caps(X, y, z, [0.092, 0.9, 0], [0.105, 0.5, 0.008], 0.08 * th + g, 0.05 + g),
+                caps(X, y, z, [0.105, 0.5, 0.008], [0.11, 0.1, -0.02], 0.047 + g, 0.034 + g),
+                0.02,
+            );
+            // Calf
+            return smin(d, ell(X - 0.107, y - 0.36, z + 0.018, 0.047 + g, 0.12 + g, 0.05 + g), 0.03);
+        },
+        foot = (x, y, z, g = 0) => {
+            const X = Math.abs(x) - 0.11;
+            let d = smin(ell(X, y - 0.045, z - 0.075, 0.043 + g, 0.045 + g, 0.112 + g), caps(X, y, z, [0, 0.07, -0.03], [0, 0.17, -0.018], 0.044 + g, 0.034 + g), 0.04);
+            return smax(d, 0.018 - y, 0.004);
+        },
+        fold = (x, y, z, a, f) =>
+            (noise(x * f + seed, y * f * 0.55, z * f) - 0.5) * a + (noise(x * f * 2.3, y * f * 1.1 + seed, z * f * 2.3) - 0.5) * a * 0.45,
+        // Sharp cloth folds
+        crease = (x, y, z, f = 13) => (1 - Math.abs(noise(x * f + seed, y * f * 0.6, z * f + 7) * 2 - 1)) ** 3,
+        skull = (x, y, z, g = 0) => ell(x, y - 1.7, z + 0.008, 0.08 + g, 0.098 + g, 0.1 + g);
+    return { th, woman, torso, arm, leg, foot, fold, crease, skull };
 }
-// STAND: a relaxed person, call it every frame. side = 1 / -1 the leg that carries the weight, time in seconds, wind 0..1, hands = 'pockets' | 'down', look = [turn, nod] of the head. No two sides of a real person are alike: hip out, shoulder down, one knee loose
-const reach = (root, b, k, goal) => { const c = [.35, 0, (k === 'L' ? 1 : -1) * .28, -.9, 0], v = new THREE.Vector3(), g = new THREE.Vector3(...goal), far = () => { b['arm' + k].rotation.set(c[0], c[1], c[2]); b['fore' + k].rotation.set(c[3], 0, c[4]); b.hips.updateMatrixWorld(true); return root.worldToLocal(b['hand' + k].getWorldPosition(v)).distanceTo(g); }; root.updateMatrixWorld(true); let best = far(); for (let s = .2; s > .004; s *= .7) for (let i = 0; i < 5; i++) for (const d of [s, -s]) { c[i] += d; const e = far(); if (e < best - 1e-5) best = e; else c[i] -= d; } return c; };   // bends arm and elbow until the hand is at the goal
-export function stand({ root, bones: b }, { side = 1, time = 0, wind = .4, hands = 'pockets', look = [0, 0] } = {}) {
-  const s = Math.sin, br = s(time * 1.6), sw = s(time * .43) * .5 + s(time * .27 + 1) * .5, S = side; if (b.hips.userData.y == null) b.hips.userData.y = b.hips.position.y;
-  b.hips.position.set(S * (.035 + sw * .006), b.hips.userData.y - .012, 0); b.hips.rotation.set(0, S * .06, S * .075 + sw * .008); b.spine.rotation.set(.02, -S * .03, -S * .07); b.chest.rotation.set(-.03 + br * .008, -S * .05, -S * .05 - sw * .01); b.neck.rotation.set(.05, look[0] * .4, S * .03); b.head.rotation.set(look[1] + .02 + sw * .01, look[0] * .6 + sw * .03, S * .02);
-  const on = S > 0 ? 'L' : 'R', off = S > 0 ? 'R' : 'L'; b['leg' + on].rotation.set(.01, 0, -S * .11); b['shin' + on].rotation.set(.02, 0, 0); b['foot' + on].rotation.set(-.03, S * .18, S * .03); b['leg' + off].rotation.set(-.20, -S * .22, -S * .02 - S * .10); b['shin' + off].rotation.set(.30, 0, 0); b['foot' + off].rotation.set(-.10, -S * .15, S * .05);
-  for (const [k, q] of [['L', 1], ['R', -1]]) { const p = hands === 'pockets'; b['arm' + k].rotation.set(p ? .22 + br * .01 : .05, p ? -q * .1 : 0, q * (p ? .10 : .05) + br * .006); b['fore' + k].rotation.set(p ? -.72 : -.16, p ? -q * .1 : 0, p ? -q * .34 : -q * .04); b['hand' + k].scale.setScalar(p ? .02 : 1); if (p) { const c = root.userData['arm' + k] ||= reach(root, b, k, [q * .150, .965, .080]); b['arm' + k].rotation.set(c[0] + br * .008, c[1], c[2]); b['fore' + k].rotation.set(c[3], 0, c[4]); } }
-  const u = root.userData; if (!u.wind) { u.wind = { t: { value: 0 }, a: { value: 0 } }; root.traverse((o) => { const m = o.material; if (!o.isSkinnedMesh || m.userData.wind) return; m.userData.wind = 1; const old = m.onBeforeCompile, key = m.customProgramCacheKey(); m.onBeforeCompile = (sh, r) => { old && old.call(m, sh, r); sh.uniforms.uWt = u.wind.t; sh.uniforms.uWa = u.wind.a; sh.vertexShader = 'uniform float uWt, uWa;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-    { float hem = smoothstep(1.02, .82, position.y) * step(.80, position.y) * step(abs(position.x), .235), leg = smoothstep(.55, .12, position.y) * step(.09, position.y), top = smoothstep(1.76, 1.80, position.y), k = (hem * .010 + leg * .006 + top * .004) * uWa; transformed += normal * k * (sin(uWt * 7. + position.y * 22. + position.x * 14.) + .6 * sin(uWt * 11.3 + position.z * 31.)) + vec3(.0, .0, -1.) * k * .6; }`); }; m.customProgramCacheKey = () => key + 'wind'; m.needsUpdate = true; }); } u.wind.t.value = time; u.wind.a.value = wind;
+
+const headF = (woman) => (x, y, z) => {
+    const a = Math.abs(x);
+    let d = ell(x, y - 1.685, z - 0.005, 0.076, 0.098, 0.096);
+    d = smin(d, ell(x, y - 1.612, z - 0.032, woman ? 0.044 : 0.052, woman ? 0.05 : 0.055, woman ? 0.053 : 0.058), 0.045);
+    d = smin(d, caps(x, y, z, [0, 1.682, 0.092], [0, 1.65, woman ? 0.108 : 0.112], woman ? 0.007 : 0.009, woman ? 0.011 : 0.014), 0.018);
+    d = smin(d, ell(a - 0.03, y - 1.703, z - 0.083, 0.028, 0.01, woman ? 0.012 : 0.016), 0.02);
+    d = smax(d, -ell(a - 0.031, y - 1.686, z - 0.108, 0.017, 0.012, 0.016), 0.014);
+    d = smin(d, ell(x, y - 1.622, z - 0.088, woman ? 0.021 : 0.024, 0.009, 0.01), 0.012);
+    d = smin(d, ell(a - 0.077, y - 1.675, z + 0.005, 0.01, 0.03, 0.02), 0.01);
+    return smin(d, caps(x, y, z, [0, 1.6, -0.01], [0, 1.44, -0.015], woman ? 0.045 : 0.052, woman ? 0.056 : 0.062), 0.03);
+};
+const handF = (x, y, z) => {
+    const X = Math.abs(x);
+    let d = ell(X - 0.302, y - 0.885, z - 0.024, 0.02, 0.052, 0.04);
+    for (let f = 0; f < 4; f++)
+        d = smin(d, caps(X, y, z, [0.304, 0.85, -0.006 + f * 0.021], [0.297 - 0.004 * f, 0.775 + Math.abs(f - 1.4) * 0.009, 0.004 + f * 0.019], 0.0105, 0.0075), 0.008);
+    d = smin(d, caps(X, y, z, [0.296, 0.895, 0.056], [0.284, 0.835, 0.08], 0.012, 0.009), 0.012);
+    return smin(d, caps(X, y, z, [0.262, 1.06, -0.005], [0.296, 0.925, 0.02], 0.036, 0.025), 0.02);
+};
+
+/**
+ * Builds one person. mats = { skin, hair }. `wear` is a list of { f, lo, hi, cell, mat, skirt, tone }: f is the distance of a
+ * garment, lo and hi the box around it, `skirt` lets it hang between the legs, `tone(x, y, z)` its own brightness.
+ * bare = { arms, legs, feet }: which skin to make. detail: 1 close, 2 far away.
+ */
+export function person(mats, wear, { bare = {}, detail = 1, brows = [0.4, 0.32, 0.28], ...o } = {}) {
+    const b = body(o),
+        bones = {},
+        list = NAMES.map((n) => {
+            const q = (bones[n] = new THREE.Bone());
+            q.name = n;
+            return q;
+        });
+    for (const n of NAMES) {
+        const p = PARENT[n],
+            a = J[n],
+            q = p ? J[p] : [0, 0, 0];
+        bones[n].position.set(a[0] - q[0], a[1] - q[1], a[2] - q[2]);
+        if (p) bones[p].add(bones[n]);
+    }
+    const root = new THREE.Group();
+    root.add(bones.hips);
+    root.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton(list),
+        id = (n) => NAMES.indexOf(n);
+    const limbs = NAMES.map((n, k) => ({
+        k,
+        a: J[n],
+        e: end(n),
+        side: { L: 1, R: -1 }[n.slice(-1)] || 0,
+        upper: /fore|hand/.test(n),
+        thick: /hips|spine|chest/.test(n) ? 0.07 : /leg/.test(n) ? 0.03 : 0,
+    }));
+    // The four nearest bones, the nearest by far the strongest
+    const near = (x, y, z) => {
+        // Cloth at the waist hangs from the body, also when an arm is close to it
+        const w = [],
+            waist = y < 1.3 && (y < 0.76 || b.torso(x, y, z) < b.arm(x, y, z) + 0.01);
+        for (const { k, a, e, side, thick, upper } of limbs)
+            w.push([k, side * x < -0.01 || (waist && upper) ? 0 : Math.max(0.004, caps(x, y, z, a, e, 0, 0) - thick) ** -5]);
+        w.sort((p, q) => q[1] - p[1]).length = 4;
+        const s = w[0][1] + w[1][1] + w[2][1] + w[3][1];
+        for (const q of w) q[1] /= s;
+        return w;
+    };
+    // A skirt follows both legs, each the more on its own side
+    const hang = (x, y, z) => {
+        const t = clamp((0.95 - y) / 0.35),
+            L = clamp((x + 0.12) / 0.24),
+            l = t * 0.8;
+        if (!t) return near(x, y, z);
+        const up = near(x * 0.6, 0.97, z);
+        return [
+            [id('legL'), l * L],
+            [id('legR'), l * (1 - L)],
+            [up[0][0], (1 - l) * (up[0][1] / (up[0][1] + up[1][1]))],
+            [up[1][0], (1 - l) * (up[1][1] / (up[0][1] + up[1][1]))],
+        ];
+    };
+    const add = ({ f, lo, hi, cell = 0.0125, mat, skirt, tone }) => {
+        const g = sculpt(f, lo, hi, cell * detail),
+            p = g.attributes.position,
+            si = [],
+            sw = [],
+            uv = [],
+            c = [];
+        for (let i = 0; i < p.count; i++) {
+            const x = p.getX(i),
+                y = p.getY(i),
+                z = p.getZ(i),
+                // Above 0.9 m the cuffs begin at 0.21
+                w = skirt && Math.abs(x) < (y > 0.9 ? 0.21 : 0.27) ? hang(x, y, z) : near(x, y, z),
+                t = tone ? tone(x, y, z) : 1;
+            for (const [k, v] of w) {
+                si.push(k);
+                sw.push(v);
+            }
+            uv.push(Math.atan2(x - Math.sign(x) * (Math.abs(x) > 0.21 ? 0.27 : 0), z) * 0.16, y);
+            c.push(...(Array.isArray(t) ? t : [t, t, t]));
+        }
+        g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+        g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+        const m = new THREE.SkinnedMesh(g, mat);
+        m.castShadow = m.receiveShadow = true;
+        m.frustumCulled = false;
+        m.bind(skeleton, new THREE.Matrix4());
+        root.add(m);
+        return m;
+    };
+    add({
+        f: headF(b.woman),
+        lo: [-0.12, 1.42, -0.13],
+        hi: [0.12, 1.82, 0.16],
+        cell: 0.0075,
+        mat: mats.skin,
+        tone: (x, y, z) => {
+            const a = Math.abs(x);
+            if (z > 0.06 && a > 0.012 && a < 0.052 && Math.abs(y - 1.711 + (a - 0.03) ** 2 * 6) < 0.006) return brows;
+            if (z > 0.085 && a < 0.025 && Math.abs(y - 1.622) < 0.008) return [0.86, 0.62, 0.6];
+            if (z > 0.06 && Math.abs(a - 0.032) < 0.02 && Math.abs(y - 1.687) < 0.013) return 0.8;
+            return 1 + (noise(x * 40, y * 40, z * 40) - 0.5) * 0.08;
+        },
+    });
+    for (const s of [1, -1])
+        add({
+            f: (x, y, z) => handF(x, y, z),
+            lo: s > 0 ? [0.21, 0.74, -0.07] : [-0.36, 0.74, -0.07],
+            hi: s > 0 ? [0.36, 1.08, 0.12] : [-0.21, 1.08, 0.12],
+            cell: 0.0075,
+            mat: mats.skin,
+        });
+    if (bare.arms) for (const s of [1, -1]) add({ f: (x, y, z) => b.arm(x, y, z), lo: [s > 0 ? 0.1 : -0.36, 0.9, -0.09], hi: [s > 0 ? 0.36 : -0.1, 1.5, 0.09], cell: 0.012, mat: mats.skin });
+    if (bare.legs) add({ f: (x, y, z) => b.leg(x, y, z), lo: [-0.2, 0.05, -0.12], hi: [0.2, 0.98, 0.12], cell: 0.012, mat: mats.skin });
+    if (bare.feet) add({ f: (x, y, z) => b.foot(x, y, z), lo: [-0.19, -0.02, -0.12], hi: [0.19, 0.22, 0.22], cell: 0.01, mat: mats.skin });
+    // Eyes
+    for (const s of [1, -1]) {
+        const e = new THREE.Mesh(new THREE.SphereGeometry(0.0115, 12, 10).scale(1, 0.72, 1), EYE);
+        e.position.set(s * 0.031, 1.6865 - J.head[1], 0.0795 - J.head[2]);
+        bones.head.add(e);
+        const i = new THREE.Mesh(new THREE.SphereGeometry(0.0062, 10, 8), IRIS);
+        i.position.set(s * 0.0305, 1.6865 - J.head[1], 0.0855 - J.head[2]);
+        bones.head.add(i);
+    }
+    for (const w of wear.filter(Boolean)) {
+        if (!w.mesh) add(w);
+        else {
+            // A stiff thing, such as a hat: rides on one bone
+            const at = J[w.on || 'head'];
+            w.mesh.position.x -= at[0];
+            w.mesh.position.y -= at[1];
+            w.mesh.position.z -= at[2];
+            w.mesh.castShadow = w.mesh.receiveShadow = true;
+            bones[w.on || 'head'].add(w.mesh);
+        }
+    }
+    return { root, bones };
+}
+const EYE = new THREE.MeshStandardMaterial({ color: '#8a8078', roughness: 0.25 }),
+    IRIS = new THREE.MeshStandardMaterial({ color: '#1a100a', roughness: 0.15 });
+
+const V = new THREE.Vector3(),
+    G = new THREE.Vector3();
+/** Bends one arm until the hand is at `goal` (meters, in the person's own space). k is 'L' or 'R'. */
+export function reach(root, b, k, goal) {
+    const c = [0.35, 0, (k === 'L' ? 1 : -1) * 0.28, -0.9, 0],
+        far = () => {
+            b['arm' + k].rotation.set(c[0], c[1], c[2]);
+            b['fore' + k].rotation.set(c[3], 0, c[4]);
+            b.hips.updateMatrixWorld(true);
+            return root.worldToLocal(b['hand' + k].getWorldPosition(V)).distanceTo(G.set(...goal));
+        };
+    root.updateMatrixWorld(true);
+    let best = far();
+    for (let s = 0.2; s > 0.004; s *= 0.7)
+        for (let i = 0; i < 5; i++)
+            for (const d of [s, -s]) {
+                c[i] += d;
+                // Elbows do not bend backward
+                const e = c[3] > 0 ? 9 : far();
+                if (e < best - 1e-5) best = e;
+                else c[i] -= d;
+            }
+    far();
+    return c;
+}
+/** A relaxed stance: weight on one leg, shoulder down, the other knee loose (`knee` = how much). side = 1 or -1, time in seconds. */
+export function stand(b, side = 1, time = 0, look = [0, 0], knee = 1) {
+    const s = Math.sin,
+        br = s(time * 1.6),
+        sw = s(time * 0.43) * 0.5 + s(time * 0.27 + 1) * 0.5,
+        S = side,
+        on = S > 0 ? 'L' : 'R',
+        off = S > 0 ? 'R' : 'L';
+    b.hips.position.set(S * (0.03 + sw * 0.005), J.hips[1] - 0.01, 0);
+    b.hips.rotation.set(0, S * 0.05, S * 0.05 + sw * 0.006);
+    b.spine.rotation.set(0.02, -S * 0.03, -S * 0.05);
+    b.chest.rotation.set(-0.03 + br * 0.008, -S * 0.04, -S * 0.03 - sw * 0.008);
+    b.neck.rotation.set(0.05, look[0] * 0.4, S * 0.02);
+    b.head.rotation.set(look[1] + 0.02 + sw * 0.01, look[0] * 0.6 + sw * 0.03, S * 0.02);
+    b['leg' + on].rotation.set(0.01, 0, -S * 0.08);
+    b['shin' + on].rotation.set(0.02, 0, 0);
+    b['foot' + on].rotation.set(-0.03, S * 0.16, S * 0.03);
+    b['leg' + off].rotation.set(-0.16 * knee, -S * 0.12, -S * 0.08);
+    b['shin' + off].rotation.set(0.24 * knee, 0, 0);
+    b['foot' + off].rotation.set(-0.08 * knee, -S * 0.15, S * 0.03);
+}
+/** One step of a walk. t runs 2π per two steps, stride is the swing of a leg in radians. */
+export function stride(b, t, swing = 0.45) {
+    for (const [k, p] of [
+        ['L', 0],
+        ['R', Math.PI],
+    ]) {
+        b['leg' + k].rotation.x = -Math.sin(t + p) * swing;
+        b['shin' + k].rotation.x = Math.max(0, Math.sin(t + p + 0.9)) * swing * 1.75;
+        b['foot' + k].rotation.x = Math.max(0, -Math.sin(t + p)) * swing * 0.3;
+    }
+    b.hips.position.y = J.hips[1] - Math.abs(Math.sin(t)) * swing * 0.045;
+    b.spine.rotation.x = 0.05;
+    b.chest.rotation.y = Math.sin(t) * swing * 0.18;
 }

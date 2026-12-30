@@ -103,7 +103,7 @@ Current version: **0.2.0**
 
 ## 0.3.0 Roads and carriers
 
-- [ ] **0.3.1** Rewrite the art direction for the four peoples and the coast page, and make new samples of each people.
+- [x] **0.3.1** Rewrite the art direction for the four peoples and the coast page, and make new samples of each people.
       Done when: `docs/art-direction.md` and the sample show all four, nothing in them relies on the old plan, and you have approved them.
 - [x] **0.3.2** Extend the map model with gold, granite, ground water, wild animals, mountain, desert, wasteland, lava, islands and harbor places.
       Add new numbers at the end, raise the file version, and draw the new ground on a sample map of its own.

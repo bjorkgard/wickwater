@@ -1,21 +1,39 @@
-// Retakes the README images: `node docs/capture.mjs` from the repository root.
-// Needs PHP, Playwright's Chromium, a real GPU, a fresh `npm run build` and the internet (fonts,
-// three.js, scans).
+// Retakes the README images: `node docs/capture.mjs` from the repository root takes all of them,
+// `node docs/capture.mjs romans settlers` only those two.
+// Needs PHP, Playwright's Chromium, a real GPU and the internet (fonts, three.js, scans).
+// The game shots also need a fresh `npm run build`.
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 
-// site: 0 Rimefolk, 1 Reedkin, 2 Terrace Clans, 3 Saltwake. ui: keep the title and panels.
-// lit: set the beacon first; it stays that way, so these shots come last.
+// view: the name of a place button on the sample page. lit: the old beacon burns.
 const SHOTS = [
-    { file: 'valley-dusk', site: 2, hour: 'Dusk', ui: true },
-    { file: 'rimefolk-dawn', site: 0, hour: 'Dawn' },
-    { file: 'reedkin-day', site: 1, hour: 'Day' },
-    { file: 'terrace-clans-dusk', site: 2, hour: 'Dusk' },
-    { file: 'saltwake-night', site: 3, hour: 'Night' },
-    { file: 'beacon-lit', site: 0, hour: 'Night', lit: true },
-    { file: 'beacon-dark', site: 0, hour: 'Night', lit: false },
+    { file: 'romans', view: 'Romans', hour: 'Day' },
+    { file: 'vikings', view: 'Vikings', hour: 'Dawn' },
+    { file: 'japanese', view: 'Japanese', hour: 'Dusk' },
+    { file: 'nubians', view: 'Nubians', hour: 'Day' },
+    { file: 'old-beacon', view: 'Old beacon', hour: 'Night', lit: true },
+    { file: 'settlers', view: 'Settlers', hour: 'Day' },
 ];
+// query: what follows /world. far: from high up and far away, looking north.
+const GAME_SHOTS = [
+    { file: 'game-valley', query: '' },
+    { file: 'game-grounds', query: '?map=grounds', far: true },
+];
+const ALL = [...SHOTS, ...GAME_SHOTS].map((shot) => shot.file);
+
+const named = process.argv.slice(2);
+const unknown = named.filter((name) => !ALL.includes(name));
+
+if (unknown.length) {
+    throw new Error(
+        `No shot named ${unknown.join(', ')}. Choose from: ${ALL.join(', ')}`,
+    );
+}
+
+const wanted = (name) => !named.length || named.includes(name);
+const shots = SHOTS.filter((shot) => wanted(shot.file));
+const gameShots = GAME_SHOTS.filter((shot) => wanted(shot.file));
 
 const URL = 'http://127.0.0.1:8013/art-direction-sample.html';
 const GAME = 'http://127.0.0.1:8014/world';
@@ -49,13 +67,6 @@ function serve(port, folder, ...router) {
 }
 
 try {
-    await serve(8013, 'docs');
-    await serve(
-        8014,
-        'public',
-        '../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php',
-    );
-
     browser = await chromium.launch({
         channel: 'chromium',
         args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'],
@@ -65,43 +76,61 @@ try {
     });
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    // The page only warns when a scan fails to load, and renders without it.
+    // The page only warns when a scan fails to load, and shows a message when the 3D view cannot start.
     page.on('console', (message) => {
-        if (message.text().startsWith('no scan')) {
+        if (
+            message.text().startsWith('no scan') ||
+            (message.type() === 'error' &&
+                !message.text().startsWith('Failed to load resource'))
+        ) {
             errors.push(message.text());
         }
     });
 
-    await page.goto(URL);
-    await page.waitForFunction(
-        () => !document.getElementById('loading'),
-        null,
-        { timeout: 120_000 },
-    );
-    // The last quality step: stops the page from lowering its own quality.
-    await page.evaluate(() => (window.world.stats.step = 4));
-
     const images = [];
 
-    for (const { file, site, hour, lit, ui } of SHOTS) {
+    if (shots.length) {
+        await serve(8013, 'docs');
+        await page.goto(URL, { timeout: 120_000 });
+        await page.waitForFunction(
+            () => !document.getElementById('loading'),
+            null,
+            { timeout: 120_000 },
+        );
+
+        if (errors.length) {
+            throw new Error(`Page errors: ${errors.join('; ')}`);
+        }
+
+        await page.evaluate(() => {
+            // The last quality step: stops the page from lowering its own quality.
+            window.world.stats.step = 4;
+
+            for (const el of document.querySelectorAll(
+                '.title, .panel, .controls',
+            )) {
+                el.style.visibility = 'hidden';
+            }
+        });
+    }
+
+    for (const { file, view, hour, lit = false } of shots) {
         await page.evaluate(
-            async ({ site, hour, lit, ui }) => {
-                for (const el of document.querySelectorAll(
-                    '.title, .panel, .controls',
-                )) {
-                    el.style.visibility = ui ? '' : 'hidden';
-                }
+            async ({ view, hour, lit }) => {
+                const { world } = window;
+                world.go(
+                    world.VIEWS.findIndex((v) => v.name === view),
+                    true,
+                );
+                await world.setHour(hour);
 
-                window.world.go(site, true);
-                await window.world.setHour(hour);
-
-                if (lit !== undefined && window.world.SITES[site].lit !== lit) {
-                    window.world.toggle(site);
+                if (world.lit !== lit) {
+                    world.toggle();
                 }
             },
-            { site, hour, lit, ui },
+            { view, hour, lit },
         );
-        // Long enough for the 1.2 s beacon fade and for shadows to redraw.
+        // Long enough for the 1.2 s of lighting the beacon and for shadows to redraw.
         await page.waitForTimeout(5000);
         images.push([
             `${OUT}/${file}.jpg`,
@@ -110,21 +139,48 @@ try {
     }
 
     // The game itself, as it opens. The buttons under it are left out.
-    await page.goto(GAME);
-    await page.locator('canvas').waitFor({ timeout: 120_000 });
-    await page
-        .getByText('Opening the valley')
-        .waitFor({ state: 'hidden', timeout: 120_000 });
-
-    if (await page.getByRole('alert').count()) {
-        throw new Error(await page.getByRole('alert').innerText());
+    if (gameShots.length) {
+        await serve(
+            8014,
+            'public',
+            '../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php',
+        );
     }
 
-    await page.waitForTimeout(5000);
-    images.push([
-        `${OUT}/game-valley.jpg`,
-        await page.locator('canvas').screenshot({ type: 'jpeg', quality: 85 }),
-    ]);
+    for (const { file, query, far = false } of gameShots) {
+        await page.goto(GAME + query);
+        await page.locator('canvas').waitFor({ timeout: 120_000 });
+        await page
+            .getByText('Opening the valley')
+            .waitFor({ state: 'hidden', timeout: 120_000 });
+
+        if (await page.getByRole('alert').count()) {
+            throw new Error(await page.getByRole('alert').innerText());
+        }
+
+        if (far) {
+            await page.mouse.move(800, 400);
+            await page.mouse.down({ button: 'right' });
+            await page.mouse.move(688, 448, { steps: 8 });
+            await page.mouse.up({ button: 'right' });
+
+            for (let turn = 0; turn < 12; turn++) {
+                await page.mouse.wheel(0, 400);
+                await page.waitForTimeout(100);
+            }
+
+            // Off the picture, so no ring is drawn under the pointer.
+            await page.mouse.move(800, 895);
+        }
+
+        await page.waitForTimeout(5000);
+        images.push([
+            `${OUT}/${file}.jpg`,
+            await page
+                .locator('canvas')
+                .screenshot({ type: 'jpeg', quality: 85 }),
+        ]);
+    }
 
     if (errors.length) {
         throw new Error(`Page errors: ${errors.join('; ')}`);

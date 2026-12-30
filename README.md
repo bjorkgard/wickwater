@@ -43,6 +43,18 @@ All four follow exactly the same rules. Only their buildings and settlers look d
 | Japanese | Raised timber frames, white walls, deep curved eaves    | Wrapped jackets, straw hats | The Broken Signal      |
 | Nubians  | Thick mud brick, rounded vaults, painted bands          | White linen, colored sashes | The River That Stopped |
 
+| Romans                                                                                                           | Vikings                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| ![A Roman headquarters with a square tower, white plaster, red tile roofs and arches](docs/images/romans.jpg)    | ![A long Viking hall with a turf roof and dragon heads, between snow and pines](docs/images/vikings.jpg)             |
+| **Japanese**                                                                                                     | **Nubians**                                                                                                          |
+| ![A Japanese headquarters at dusk, with two curved tile roofs and glowing paper doors](docs/images/japanese.jpg) | ![A Nubian headquarters with three rounded mud brick vaults and painted bands, on dry sand](docs/images/nubians.jpg) |
+
+_Pictures from the art direction sample, not from the game._
+
+![A tall three-legged beacon with a fire burning in a glass cage, by a river at night](docs/images/old-beacon.jpg)
+
+_An old beacon, lit. Reaching one and lighting it is the goal of most chapters. Also from the sample._
+
 ## What works today
 
 - The 3D river valley in the picture above, at `/world`, open without an account. You can pan, zoom
@@ -55,8 +67,8 @@ All four follow exactly the same rules. Only their buildings and settlers look d
   reset, two-factor authentication, passkeys and settings pages.
 - The realtime connection between Laravel Reverb and Laravel Echo.
 - One command that runs all checks, and continuous integration that runs it.
-- An [art direction](docs/art-direction.md) with an approved realistic look, and a moving 3D sample. Its
-  buildings show an earlier plan and will be redrawn for the four peoples.
+- An approved [art direction](docs/art-direction.md), and a moving 3D sample of the four peoples and an
+  old beacon.
 
 ![A sample map from above: snow, mountain, rock and lava at the back, desert, marsh and wasteland in front, a river and the sea](docs/images/game-grounds.jpg)
 
@@ -71,7 +83,7 @@ A box is ticked when every task in that milestone is done. The single tasks are 
 
 - [x] **0.1.0 Foundation** (7 of 7): project, accounts, realtime, checks, name and art direction.
 - [x] **0.2.0 A world on screen** (8 of 8): the simulation engine, terrain, river and camera.
-- [ ] **0.3.0 Roads and carriers** (1 of 10): art direction, flags, roads, goods on the move and a first online test.
+- [ ] **0.3.0 Roads and carriers** (2 of 10): art direction, flags, roads, goods on the move and a first online test.
 - [ ] **0.4.0 A working economy** (0 of 17): buildings, production chains, tools, boats and the in-game windows.
 - [ ] **0.5.0 Borders and conflict** (0 of 10): military buildings, soldiers, attacks, catapults and winning.
 - [ ] **0.6.0 First polished slice** (0 of 11): the first Roman chapter, saved progress and the themed pages.
@@ -124,8 +136,8 @@ composer ci:check
 php -S 127.0.0.1:8012 -t docs
 ```
 
-Open http://127.0.0.1:8012/art-direction-sample.html. It shows the realistic look, but its buildings
-and beacon follow an earlier plan. It loads fonts, three.js, scans and skies from
+Open http://127.0.0.1:8012/art-direction-sample.html. It shows the four peoples and an old
+beacon at four times of day. It loads fonts, three.js, scans and skies from
 the internet, so the first load takes a while.
 
 ## How this README is kept up to date
