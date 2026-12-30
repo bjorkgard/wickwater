@@ -77,7 +77,7 @@ export function noRoads(size: MapSize): Roads {
 }
 
 /** Why nothing may be built on this ground, or null when it may. */
-function groundRefusal(map: GameMap, node: number): RuleRefusal | null {
+export function groundRefusal(map: GameMap, node: number): RuleRefusal | null {
     return (
         landRefusal(map, node) ??
         (headquartersAt(map, node) === -1 ? null : 'headquarters is in the way')

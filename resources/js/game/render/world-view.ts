@@ -11,6 +11,8 @@ import { Buildings } from './buildings';
 import { MapCamera, SAMPLE_OPENING } from './camera';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
+import { People } from './people';
+import type { Traffic } from './people';
 import { Picking } from './picking';
 import type { PickedBy } from './picking';
 import { createPlants } from './plants';
@@ -66,6 +68,8 @@ export interface WorldView {
     /** The roads to draw, and the flags where they end. */
     setRoads: (flags: Flags, roads: Roads) => void;
     setPreview: (preview: Preview | null) => void;
+    /** Call it for every tick that is told, also when only the tick changed. */
+    setTraffic: (traffic: Traffic) => void;
     /** Moves the view to a node. */
     lookAt: (node: number) => void;
     /** Kept up to date while the view runs. */
@@ -126,6 +130,7 @@ export async function createWorldView(
     // Few and small, so they stay as they are at any distance.
     const props = [water.stoneMesh(files), ...harborPosts(ground, files)];
     const flagMeshes = new FlagMeshes(ground, files);
+    const people = new People(ground);
     const buildings = new Buildings(ground, files, flagMeshes.time);
     const roads = new RoadPicture(ground);
     // Uploaded and freed together with the scans.
@@ -215,7 +220,12 @@ export async function createWorldView(
         onPick,
         onHover,
     });
-    scene.add(...picking.markers, ...preview.meshes, flagMeshes.group);
+    scene.add(
+        ...picking.markers,
+        ...preview.meshes,
+        flagMeshes.group,
+        people.group,
+    );
     let shadowReach = 0;
     let turn = NaN;
     const move = () => {
@@ -333,6 +343,7 @@ export async function createWorldView(
         plants.update(camera.position, now);
         picking.update();
         preview.update(camera.position);
+        people.update(now);
         look.render();
         stats.frames++;
         stats.drawCalls = renderer.info.render.calls;
@@ -359,6 +370,7 @@ export async function createWorldView(
         setFlags: (flags) => flagMeshes.show(flags),
         setRoads: (flags, all) => roads.show(flags, all),
         setPreview: (road) => preview.show(road),
+        setTraffic: (traffic) => people.tell(traffic, performance.now()),
         lookAt: (node) => view.lookAt(node),
         stats,
         dispose: () => {
@@ -378,6 +390,7 @@ export async function createWorldView(
             flagMeshes.dispose();
             buildings.dispose();
             preview.dispose();
+            people.dispose();
 
             for (const mesh of props) {
                 mesh.geometry.dispose();

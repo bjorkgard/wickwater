@@ -343,7 +343,7 @@ objectNormal = normalize(objectNormal + vec3(-cos(wave) * .2 * hang, 0., 0.));`;
 const HANG = `#include <begin_vertex>
 transformed.z += sin(wave) * .035 * hang;`;
 
-interface Spot {
+export interface Spot {
     x: number;
     z: number;
 }
@@ -351,7 +351,7 @@ interface Spot {
 /** Straight pieces in the bend that a road makes at a node. */
 const BEND_PIECES = 6;
 
-const between = (a: Spot, b: Spot, part: number): Spot => ({
+export const between = (a: Spot, b: Spot, part: number): Spot => ({
     x: a.x + (b.x - a.x) * part,
     z: a.z + (b.z - a.z) * part,
 });
@@ -360,18 +360,21 @@ const between = (a: Spot, b: Spot, part: number): Spot => ({
  * A road bends softly at a node: from the middle of the step before it to the
  * middle of the step after it, without touching the node itself.
  */
-function bend(before: Spot, node: Spot, after: Spot): Spot[] {
+export function bendAt(
+    before: Spot,
+    node: Spot,
+    after: Spot,
+    part: number,
+): Spot {
     const [from, to] = [between(before, node, 0.5), between(node, after, 0.5)];
 
-    return Array.from({ length: BEND_PIECES + 1 }, (_, i) => {
-        const part = i / BEND_PIECES;
+    return between(between(from, node, part), between(node, to, part), part);
+}
 
-        return between(
-            between(from, node, part),
-            between(node, to, part),
-            part,
-        );
-    });
+function bend(before: Spot, node: Spot, after: Spot): Spot[] {
+    return Array.from({ length: BEND_PIECES + 1 }, (_, i) =>
+        bendAt(before, node, after, i / BEND_PIECES),
+    );
 }
 
 /** Dots of the road picture in a meter. */
@@ -701,8 +704,13 @@ export class RoadPreview {
     }
 }
 
-function colored(shape: BufferGeometry, name: string | number): BufferGeometry {
-    const { r, g, b } = new Color(name);
+/** `tone` makes it brighter or darker. */
+export function colored(
+    shape: BufferGeometry,
+    name: string | number,
+    tone = 1,
+): BufferGeometry {
+    const { r, g, b } = new Color(name).multiplyScalar(tone);
     const { count } = shape.attributes.position;
     const colors = Float32Array.from(
         { length: count * 3 },

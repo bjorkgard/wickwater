@@ -6,11 +6,11 @@ soldiers, and reach the old beacons that show the way on.
 
 ![A river valley in the game by day, with a Roman headquarters between a forest and the river, and no people](docs/images/game-valley.jpg)
 
-_The game as it looks today, when it opens: your headquarters in the valley. There are no settlers yet._
+_The game as it looks today, when it opens: your headquarters in the valley._
 
 > [!IMPORTANT]
-> **The game cannot be played yet.** You can explore the valley, place flags and build
-> roads, as described under [What works today](#what-works-today).
+> **The game cannot be played yet.** You can explore the valley, build roads and watch
+> goods being carried, as described under [What works today](#what-works-today).
 
 ## How the game plays
 
@@ -67,6 +67,8 @@ _An old beacon, lit. Reaching one and lighting it is the goal of most chapters. 
   steep slopes or cross water, and the page says what is in the way. Works by mouse, touch and keyboard.
 - A Roman headquarters with its starting stock, which you can open as a table. You can only build on land
   that can be reached on foot from it.
+- Carriers. Each road that leads to the headquarters gets a settler who carries goods between its two
+  flags. Pick a flag, choose what to send, and follow it there.
 - The simulation engine behind it, which runs in a Web Worker and gives the same result every time
   for the same seed and commands.
 - Accounts from the Laravel React starter kit: registration, login, email verification, password
@@ -84,6 +86,10 @@ _All nine kinds of ground on the sample map._
 
 _A finished road between two flags, and the preview of the next one._
 
+![Two settlers in light tunics carry goods along dirt roads, with two more goods at the flag between them](docs/images/game-carriers.jpg)
+
+_Two carriers at work. Each one walks his own road and hands goods over at the flag._
+
 The start page and dashboard are still the default starter pages.
 
 ## Roadmap
@@ -93,7 +99,7 @@ A box is ticked when every task in that milestone is done. The single tasks are 
 
 - [x] **0.1.0 Foundation** (7 of 7): project, accounts, realtime, checks, name and art direction.
 - [x] **0.2.0 A world on screen** (8 of 8): the simulation engine, terrain, river and camera.
-- [ ] **0.3.0 Roads and carriers** (5 of 10): art direction, flags, roads, goods on the move and a first online test.
+- [ ] **0.3.0 Roads and carriers** (6 of 10): art direction, flags, roads, goods on the move and a first online test.
 - [ ] **0.4.0 A working economy** (0 of 17): buildings, production chains, tools, boats and the in-game windows.
 - [ ] **0.5.0 Borders and conflict** (0 of 10): military buildings, soldiers, attacks, catapults and winning.
 - [ ] **0.6.0 First polished slice** (0 of 11): the first Roman chapter, saved progress and the themed pages.

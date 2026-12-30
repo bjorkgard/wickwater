@@ -1,4 +1,6 @@
-import { KINDS, startingStock } from './goods';
+import { adaptTraffic, order, runTraffic } from './carriers';
+import type { Carrier, Order, WaitingGood } from './carriers';
+import { GOODS, KINDS, startingStock } from './goods';
 import type { Kind, Stock } from './goods';
 import { flagOf, roomRefusal } from './headquarters';
 import { encode } from './map';
@@ -29,7 +31,17 @@ const STRONGEST_WIND = 8;
 const LIMIT_32_BIT = 0x100000000;
 
 // The place in this list is used for sorting and hashing. Add new ones at the end.
-const COMMAND_TYPES = ['mark', 'flag', 'unflag', 'road', 'unroad'] as const;
+const COMMAND_TYPES = [
+    'mark',
+    'flag',
+    'unflag',
+    'road',
+    'unroad',
+    'send',
+] as const;
+
+/** Only goods can be sent, and they come first in `KINDS`. */
+const KINDS_TO_SEND = Object.keys(GOODS).length;
 
 export interface Command {
     /** The tick that applies it. */
@@ -42,6 +54,8 @@ export interface Command {
     node: number;
     /** Only for `road`: the directions from its start at `node` to its end. */
     steps?: number[];
+    /** Only for `send`, which goes to `node`: the place of a good in `KINDS`. */
+    kind?: number;
 }
 
 export interface Wind {
@@ -64,6 +78,14 @@ export interface Game {
     roads: Roads;
     /** What the headquarters of each player holds. New at every change. */
     stocks: Stock[];
+    /** Goods that each player ordered and that are still inside, in order. */
+    orders: Order[][];
+    /** Everyone on the roads. New at every change, like the two that follow. */
+    carriers: Carrier[];
+    /** What lies at flags. */
+    goods: WaitingGood[];
+    /** How many of each of `KINDS` have reached the flags of each player. */
+    delivered: Stock[];
     map: GameMap;
     /** Commands that wait for their tick, in the order they will be applied. */
     queue: Command[];
@@ -76,7 +98,8 @@ export type Refusal =
     | 'seq is not valid'
     | 'type is unknown'
     | 'node is off the map'
-    | 'steps are not valid';
+    | 'steps are not valid'
+    | 'kind is not valid';
 
 /** A command that the rules refused in its tick. It is not part of the game. */
 export interface CommandRefused {
@@ -110,6 +133,10 @@ export function createGame(seed: number, map: GameMap): Game {
         flags,
         roads: noRoads(map.size),
         stocks: map.starts.map(startingStock),
+        orders: map.starts.map(() => []),
+        carriers: [],
+        goods: [],
+        delivered: map.starts.map(() => new Int32Array(KINDS.length)),
         map,
         queue: [],
     };
@@ -126,11 +153,15 @@ export function enqueue(game: Game, command: Command): Refusal | null {
         return refusal;
     }
 
-    const { tick, player, seq, type, node, steps } = command;
+    const { tick, player, seq, type, node, steps, kind } = command;
     const kept: Command = { tick, player, seq, type, node };
 
     if (steps) {
         kept.steps = [...steps];
+    }
+
+    if (kind !== undefined) {
+        kept.kind = kind;
     }
 
     const place = game.queue.findIndex((other) => compare(other, command) >= 0);
@@ -145,7 +176,7 @@ export function enqueue(game: Game, command: Command): Refusal | null {
 }
 
 function refusalOf(game: Game, command: Command): Refusal | null {
-    const { tick, player, seq, type, node, steps } = command;
+    const { tick, player, seq, type, node, steps, kind } = command;
 
     if (!isWholeBelow(tick, LIMIT_32_BIT)) {
         return 'tick is not valid';
@@ -175,6 +206,14 @@ function refusalOf(game: Game, command: Command): Refusal | null {
         return 'steps are not valid';
     }
 
+    if (
+        type === 'send'
+            ? !isWholeBelow(kind ?? -1, KINDS_TO_SEND)
+            : kind !== undefined
+    ) {
+        return 'kind is not valid';
+    }
+
     return null;
 }
 
@@ -199,6 +238,7 @@ function compare(a: Command, b: Command): number {
         a.seq - b.seq ||
         COMMAND_TYPES.indexOf(a.type) - COMMAND_TYPES.indexOf(b.type) ||
         a.node - b.node ||
+        (a.kind ?? 0) - (b.kind ?? 0) ||
         compareSteps(a.steps ?? [], b.steps ?? [])
     );
 }
@@ -215,7 +255,12 @@ export function step(game: Game): CommandRefused[] {
 
     while (game.queue[0]?.tick === game.tick) {
         const command = game.queue.shift()!;
+        const { map, flags, roads } = game;
         const reason = apply(game, command);
+
+        if (game.flags !== flags || game.roads !== roads) {
+            adaptTraffic(game, { map, flags, roads });
+        }
 
         if (reason) {
             const { player, seq } = command;
@@ -224,6 +269,7 @@ export function step(game: Game): CommandRefused[] {
     }
 
     game.tick++;
+    runTraffic(game);
 
     if (game.tick % WIND_TICKS === 0) {
         turnWind(game);
@@ -235,7 +281,7 @@ export function step(game: Game): CommandRefused[] {
 /** Returns why the rules refused the command, or null when it is done. */
 function apply(
     game: Game,
-    { player, type, node, steps = [] }: Command,
+    { player, type, node, steps = [], kind = 0 }: Command,
 ): RuleRefusal | null {
     switch (type) {
         case 'mark':
@@ -277,6 +323,16 @@ function apply(
 
             if (!refusal) {
                 game.roads = withoutRoadsAt(game, node);
+            }
+
+            return refusal;
+        }
+        case 'send': {
+            // It needs a flag that the player could also remove.
+            const refusal = unflagRefusal(game, player, node);
+
+            if (!refusal) {
+                order(game, player, { kind, target: node });
             }
 
             return refusal;
@@ -324,6 +380,7 @@ function turnWind({ rng, wind }: Game): void {
 /** A 32-bit fingerprint (FNV-1a) of the whole state, waiting commands included. */
 export function hash(game: Game): number {
     const { tick, rng, wind, marks, flags, roads, stocks, queue, map } = game;
+    const { orders, carriers, goods, delivered } = game;
     let result = 0x811c9dc5;
 
     const addByte = (byte: number) => {
@@ -343,6 +400,36 @@ export function hash(game: Game): number {
     flags.forEach((owner) => addByte(owner & 255));
     roads.forEach(addByte);
     stocks.forEach((stock) => stock.forEach(add));
+    delivered.forEach((stock) => stock.forEach(add));
+
+    for (const own of orders) {
+        add(own.length);
+        own.forEach((good) => [good.kind, good.target, good.road].forEach(add));
+    }
+
+    add(goods.length);
+
+    for (const { player, kind, target, at, since, road } of goods) {
+        [player, kind, target, at, since, road].forEach(add);
+    }
+
+    add(carriers.length);
+
+    for (const {
+        player,
+        road,
+        from,
+        to,
+        start,
+        ticks,
+        load,
+        goal,
+    } of carriers) {
+        [player, road, from, to, start, ticks, goal].forEach(add);
+        add(load?.kind ?? -1);
+        add(load?.target ?? -1);
+    }
+
     add(queue.length);
 
     for (const command of queue) {
@@ -353,6 +440,7 @@ export function hash(game: Game): number {
         add(command.node);
         add(command.steps?.length ?? 0);
         command.steps?.forEach(add);
+        add(command.kind ?? 0);
     }
 
     encode(map).forEach(addByte);

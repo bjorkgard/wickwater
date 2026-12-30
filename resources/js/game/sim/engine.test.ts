@@ -72,8 +72,39 @@ describe('10,000 ticks', () => {
             ],
             [[6, 1, 2]],
             [[6, 5]],
-            [[3, 3, 2]],
+            [
+                [3, 3, 2],
+                [6, 6, 6, 1],
+            ],
         ]);
+    });
+
+    it('carry all goods of the replay that can arrive to their flags', () => {
+        const { delivered, orders, goods } = play(seed, commands, ticks);
+
+        expect(
+            delivered.map((counts) =>
+                KINDS.filter((_, i) => counts[i] > 0).map((kind) => [
+                    kind,
+                    counts[KINDS.indexOf(kind)],
+                ]),
+            ),
+        ).toEqual([
+            [
+                ['logs', 1],
+                ['boards', 2],
+                ['stone', 1],
+                ['coal', 1],
+            ],
+            [
+                ['bread', 1],
+                ['beer', 1],
+            ],
+        ]);
+        expect(orders.map((own) => own.map(({ kind }) => KINDS[kind]))).toEqual(
+            [['coins'], []],
+        );
+        expect(goods).toEqual([]);
     });
 
     it('give another hash for another seed', () => {
@@ -176,6 +207,18 @@ describe('commands', () => {
         expect(waiting).not.toBe(hash(play(1, [mark({ tick: 4 })], 1)));
     });
 
+    it('that send goods differ by what they send', () => {
+        const [one, other] = [0, 1].map((kind) => mark({ type: 'send', kind }));
+        const [game, turned] = [
+            play(1, [one, other, one], 0),
+            play(1, [other, one], 0),
+        ];
+
+        expect(game.queue).toEqual([one, other]);
+        expect(turned.queue).toEqual([one, other]);
+        expect(hash(play(1, [one], 0))).not.toBe(hash(play(1, [other], 0)));
+    });
+
     it('are not changed by the caller afterwards', () => {
         const command = mark();
         const game = play(1, [command], 0);
@@ -197,13 +240,22 @@ describe('commands', () => {
         ['node is off the map', { node: REPLAY.size * REPLAY.size }],
         ['node is off the map', { node: -1 }],
         ['node is off the map', { node: 1.5 }],
-    ])('are refused when the %s: %o', (reason, change) => {
-        const game = play(1, [mark()], 2);
-        const before = hash(game);
+        ['kind is not valid', { type: 'send' }],
+        ['kind is not valid', { type: 'send', kind: -1 }],
+        ['kind is not valid', { type: 'send', kind: 0.5 }],
+        ['kind is not valid', { type: 'send', kind: KINDS.indexOf('helper') }],
+        ['kind is not valid', { type: 'mark', kind: 1 }],
+        ['steps are not valid', { type: 'send', kind: 1, steps: [1, 1] }],
+    ] as [string, Partial<Command>][])(
+        'are refused when the %s: %o',
+        (reason, change) => {
+            const game = play(1, [mark()], 2);
+            const before = hash(game);
 
-        expect(enqueue(game, mark(change))).toBe(reason);
-        expect(hash(game)).toBe(before);
-    });
+            expect(enqueue(game, mark(change))).toBe(reason);
+            expect(hash(game)).toBe(before);
+        },
+    );
 });
 
 describe('flags', () => {

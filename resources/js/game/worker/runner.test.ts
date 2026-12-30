@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { changeStock } from '../sim/engine';
 import { KINDS, startingStock } from '../sim/goods';
+import { flagOf } from '../sim/headquarters';
 import { TERRAIN } from '../sim/map';
 import { REPLAY, REPLAY_HASH } from '../sim/replay';
+import { testValley } from '../sim/test-valley';
 import { Runner } from './runner';
 import type { Reply } from './runner';
 
@@ -239,6 +241,47 @@ describe('snapshots', () => {
             [52, 51],
         ]);
         expect(withStock.map((snapshot) => snapshot.tick)).toEqual([0, 6]);
+    });
+
+    it('holds carriers, goods and deliveries only when they have changed', () => {
+        const flag = flagOf(128, testValley(128).starts[0]);
+        start();
+        letPass(200);
+        const commands = [
+            { type: 'road', node: flag, steps: [3, 3, 2], seq: 0 },
+            { type: 'send', node: flag + 3 * 128, kind: 1, seq: 1 },
+        ] as const;
+
+        for (const command of commands) {
+            runner.receive({
+                type: 'command',
+                command: {
+                    ...command,
+                    player: 0,
+                    steps: 'steps' in command ? [...command.steps] : undefined,
+                },
+            });
+        }
+
+        letPass(30_000);
+
+        const all = sent('snapshot');
+        const ticksWith = (name: 'carriers' | 'goods' | 'delivered') =>
+            all.filter((one) => one[name]).map(({ tick }) => tick);
+
+        // At first, when the helper leaves, at each node and when he stands.
+        const [first, leaves, ...steps] = ticksWith('carriers');
+        expect([first, leaves]).toEqual([0, 3]);
+        expect(steps).toHaveLength(5);
+        // The board is put out and taken.
+        expect(ticksWith('goods')).toEqual([0, 3, steps[0]]);
+        expect(ticksWith('delivered')).toEqual([0, steps[3]]);
+        expect(all.at(-1)!.tick).toBeGreaterThan(300);
+
+        const { carriers } = all.find(({ tick }) => tick === steps[0])!;
+        expect(carriers).toMatchObject([
+            { player: 0, from: flag, load: { kind: 1 } },
+        ]);
     });
 
     it('holds the flags again after a new start', () => {

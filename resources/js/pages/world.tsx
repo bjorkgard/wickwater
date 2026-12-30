@@ -5,10 +5,12 @@ import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { PickedBy } from '@/game/render/picking';
 import type { WorldView } from '@/game/render/world-view';
+import { staffing } from '@/game/sim/carriers';
+import type { Carrier, WaitingGood } from '@/game/sim/carriers';
 import type { Command } from '@/game/sim/engine';
 import { GOODS, KINDS, PEOPLE } from '@/game/sim/goods';
 import type { Stock } from '@/game/sim/goods';
-import { headquartersAt } from '@/game/sim/headquarters';
+import { flagOf, headquartersAt } from '@/game/sim/headquarters';
 import { neighbour } from '@/game/sim/map';
 import type { GameMap } from '@/game/sim/map';
 import {
@@ -53,6 +55,10 @@ const LIT = 'bg-wick text-soot hover:bg-wick';
  */
 const SAYS = 'basis-full lg:basis-auto';
 
+/** What needs even more room there lies over the picture. */
+const OVER =
+    'absolute right-0 bottom-full max-w-full border-t border-shallows bg-glaze px-4 py-3 lg:static lg:border-0 lg:p-0';
+
 /** Milliseconds in which two clicks on one button count as one. */
 const DOUBLE_CLICK = 500;
 
@@ -85,6 +91,13 @@ const WHY_NO_ROAD: Record<RuleRefusal, string> = {
     'node is in water': 'Water is in the way',
     'ground is not firm': 'Marsh, snow or lava is in the way',
     'flag is not here': 'The flag where the road starts is gone',
+};
+
+/** What a road without a working carrier says. */
+const NO_CARRIER = {
+    waiting: 'Waiting for a carrier',
+    unreachable:
+        'No carrier can reach this road. Connect it to the headquarters.',
 };
 
 /** In the order of the `neighbour` directions. */
@@ -140,6 +153,9 @@ function Valley({ world }: { world: Choice }) {
     const [flags, setFlags] = useState<Flags | null>(null);
     const [roads, setRoads] = useState<Roads | null>(null);
     const [stocks, setStocks] = useState<Stock[] | null>(null);
+    const [carriers, setCarriers] = useState<Carrier[] | null>(null);
+    const [goods, setGoods] = useState<WaitingGood[] | null>(null);
+    const [delivered, setDelivered] = useState<Stock[] | null>(null);
     const [plan, setPlan] = useState<Plan | null>(null);
     /** How far the view is turned, in radians. */
     const [turn, setTurn] = useState(0);
@@ -168,13 +184,17 @@ function Valley({ world }: { world: Choice }) {
     const order = (
         type: Command['type'],
         node: number,
-        { steps, shownAt = node }: { steps?: number[]; shownAt?: number } = {},
+        {
+            steps,
+            kind,
+            shownAt = node,
+        }: { steps?: number[]; kind?: number; shownAt?: number } = {},
     ) => {
         const seq = ordered.current.push({ type, shownAt }) - 1;
         setRefused(null);
         simRef.current?.send({
             type: 'command',
-            command: { player: PLAYER, seq, type, node, steps },
+            command: { player: PLAYER, seq, type, node, steps, kind },
         });
     };
 
@@ -255,6 +275,18 @@ function Valley({ world }: { world: Choice }) {
 
                     if (reply.stocks) {
                         setStocks(reply.stocks);
+                    }
+
+                    if (reply.carriers) {
+                        setCarriers(reply.carriers);
+                    }
+
+                    if (reply.goods) {
+                        setGoods(reply.goods);
+                    }
+
+                    if (reply.delivered) {
+                        setDelivered(reply.delivered);
                     }
 
                     break;
@@ -396,6 +428,14 @@ function Valley({ world }: { world: Choice }) {
         }
     }, [picture, flags, roads]);
 
+    const tick = snapshot?.tick ?? 0;
+
+    useEffect(() => {
+        if (picture && carriers && goods && flags && roads) {
+            picture.setTraffic({ tick, carriers, goods, flags, roads });
+        }
+    }, [picture, tick, carriers, goods, flags, roads]);
+
     useEffect(() => {
         if (!plan || !road || plan.start === plan.end) {
             picture?.setPreview(null);
@@ -463,6 +503,7 @@ function Valley({ world }: { world: Choice }) {
                     {network && isOpen && !plan && (
                         <SpotActions
                             network={network}
+                            carriers={carriers ?? []}
                             node={picked}
                             refused={
                                 refused?.node === picked ? refused.why : null
@@ -472,6 +513,14 @@ function Valley({ world }: { world: Choice }) {
                             onPlan={() =>
                                 setPlan({ start: picked, end: picked })
                             }
+                        />
+                    )}
+                    {network && isOpen && !plan && stocks && (
+                        <SendGoods
+                            network={network}
+                            node={picked}
+                            stock={stocks[PLAYER]}
+                            onSend={(kind) => order('send', picked, { kind })}
                         />
                     )}
                     {network && isOpen && plan && road && (
@@ -530,7 +579,7 @@ function Valley({ world }: { world: Choice }) {
                         {world.label}, {world.nodes} by {world.nodes}
                     </Fact>
                     <Fact name="Tick">
-                        <span data-testid="tick">{snapshot?.tick ?? 0}</span>
+                        <span data-testid="tick">{tick}</span>
                     </Fact>
                     <Fact name="Fingerprint">
                         <output>{fingerprint || 'Not read yet'}</output>
@@ -540,6 +589,9 @@ function Valley({ world }: { world: Choice }) {
                     </Fact>
                     <Fact name="Picked node">
                         {picked === -1 ? 'None' : picked}
+                    </Fact>
+                    <Fact name="Delivered">
+                        {delivered?.[PLAYER].reduce((a, b) => a + b) ?? 0}
                     </Fact>
                 </dl>
                 {flags && isOpen && !plan && (
@@ -560,6 +612,7 @@ function Valley({ world }: { world: Choice }) {
 /** What can be done at the picked node, or why nothing can. */
 function SpotActions({
     network,
+    carriers,
     node,
     refused,
     isNewClick,
@@ -567,6 +620,7 @@ function SpotActions({
     onPlan,
 }: {
     network: Network;
+    carriers: Carrier[];
     node: number;
     refused: string | null;
     isNewClick: (event: MouseEvent) => boolean;
@@ -593,6 +647,9 @@ function SpotActions({
     const reason = hasFlag
         ? unflagRefusal(network, PLAYER, node)
         : flagRefusal(network, PLAYER, node);
+    const isRoad = roadOwner(network, node) === PLAYER;
+    const staff = isRoad ? staffing(network, carriers, node) : 'staffed';
+    const missing = staff === 'staffed' ? null : NO_CARRIER[staff];
 
     return (
         <>
@@ -620,7 +677,7 @@ function SpotActions({
                     Build road
                 </QuietButton>
             )}
-            {roadOwner(network, node) === PLAYER && (
+            {isRoad && (
                 <QuietButton
                     onClick={(event) => {
                         if (isNewClick(event)) {
@@ -631,10 +688,65 @@ function SpotActions({
                     Remove road
                 </QuietButton>
             )}
-            <p role="status" className={SAYS}>
-                {refused ?? (reason && WHY_NOT[reason])}
+            {/* Over the picture, clicks go through the words to the land. */}
+            <p
+                role="status"
+                className={
+                    !refused && missing ? cn(OVER, 'pointer-events-none') : SAYS
+                }
+            >
+                {refused ?? missing ?? (reason && WHY_NOT[reason])}
             </p>
         </>
+    );
+}
+
+/** At an own flag: orders goods for it from the headquarters. */
+function SendGoods({
+    network: { map, flags },
+    node,
+    stock,
+    onSend,
+}: {
+    network: Network;
+    node: number;
+    stock: Stock;
+    onSend: (kind: number) => void;
+}) {
+    const [kind, setKind] = useState(KINDS.indexOf('boards'));
+
+    if (
+        flags[node] !== PLAYER ||
+        node === flagOf(map.size, map.starts[PLAYER])
+    ) {
+        return null;
+    }
+
+    return (
+        <div
+            role="group"
+            aria-label="Send goods"
+            // Narrow where it lies over the picture, to leave land to click on.
+            className={cn(OVER, 'flex items-center gap-2 p-2 lg:gap-3')}
+        >
+            <select
+                aria-label="Goods to send"
+                value={kind}
+                onChange={({ target }) => setKind(Number(target.value))}
+                className="h-11 w-30 rounded-[6px] bg-river px-2 text-tallow focus-visible:outline-[3px] focus-visible:outline-offset-[3px] focus-visible:outline-tallow focus-visible:outline-solid lg:w-auto lg:px-3"
+            >
+                {Object.keys(GOODS).map(
+                    (name, i) =>
+                        // What is chosen stays, also when the last one leaves.
+                        (stock[i] > 0 || i === kind) && (
+                            <option key={name} value={i}>
+                                {name} ({stock[i]})
+                            </option>
+                        ),
+                )}
+            </select>
+            <QuietButton onClick={() => onSend(kind)}>Send here</QuietButton>
+        </div>
     );
 }
 
@@ -786,7 +898,7 @@ function OwnFlags({
         <QuietButton
             key={node}
             className={cn(
-                'sr-only focus:not-sr-only focus:absolute focus:right-4 focus:bottom-full focus:mb-4 focus:h-11 focus:px-4',
+                'sr-only focus:not-sr-only focus:absolute focus:right-4 focus:bottom-full focus:mb-20 focus:h-11 focus:px-4 lg:focus:mb-4',
                 LIT,
             )}
             onFocus={() => onReach(node)}

@@ -306,6 +306,147 @@ test('the headquarters says what it is, and the other bank is refused', async ({
     await expect(button('Place flag')).toBeHidden();
 });
 
+test('a road from the headquarters brings goods to a flag', async ({
+    page,
+}) => {
+    await openValley(page);
+    const { button } = roadParts(page);
+    const size = async () => (await page.locator('canvas').boundingBox())!;
+    const before = await size();
+    const fact = (name: string) => page.locator(`dt:text-is("${name}") + dd`);
+
+    await expect(fact('Delivered')).toHaveText('0');
+    // The first flag stands at the headquarters.
+    await page
+        .getByRole('button', { name: 'Build a road from flag 1 of 1' })
+        .press('Enter');
+    await patiently(button('East')).toBeFocused();
+
+    for (const direction of ['South-west', 'South-west', 'South-east']) {
+        await button(direction).press('Enter');
+    }
+
+    await patiently(button('Build')).toBeEnabled();
+    await button('Build').press('Enter');
+    const goods = page.getByLabel('Goods to send');
+    await patiently(goods).toBeVisible();
+    await frames(page, 3);
+    expect(await size()).toEqual(before);
+
+    await button('Send here').click();
+    // By keyboard, a letter chooses what begins with it.
+    await goods.focus();
+    await page.keyboard.press('l');
+    await patiently(goods).toHaveValue('0');
+    await page.keyboard.press('Tab');
+    await expect(button('Send here')).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await button('Top speed').click();
+    await patiently(fact('Delivered')).toHaveText('2');
+    await patiently(goods.locator('option:checked')).toHaveText('logs (23)');
+    expect(await size()).toEqual(before);
+});
+
+test('a carrier and the goods at a flag are drawn', async ({ page }) => {
+    const server = await serveModules();
+
+    try {
+        await openWorkbench(page, server, 128);
+        const map = testValley(128);
+        const flag = flagOf(128, map.starts[0]);
+        const { x, y, z } = new Ground(map).position(flag);
+        const picture = async (isBusy: boolean) => {
+            await page.evaluate(
+                ({ x, y, z, flag, isBusy }) => {
+                    const { view } = window.workbench;
+                    window.workbench.fly = ({ target, eye }) => {
+                        target.set(x, y + 1, z);
+                        eye.position.set(x, y + 4, z + 12);
+                    };
+                    view.setTraffic({
+                        tick: isBusy ? 1 : 2,
+                        carriers: isBusy
+                            ? [
+                                  {
+                                      player: 0,
+                                      road: flag + 2,
+                                      from: flag + 1,
+                                      to: flag + 1,
+                                      start: 0,
+                                      ticks: 0,
+                                      load: { kind: 1, target: flag },
+                                      goal: flag,
+                                  },
+                              ]
+                            : [],
+                        goods: isBusy
+                            ? [0, 1, 2, 3].map((since) => ({
+                                  player: 0,
+                                  kind: 2,
+                                  target: flag,
+                                  at: flag,
+                                  since,
+                                  road: -1,
+                              }))
+                            : [],
+                        flags: new Int8Array(128 * 128).fill(-1),
+                        roads: new Uint8Array(128 * 128),
+                    });
+                },
+                { x, y, z, flag, isBusy },
+            );
+            await frames(page, 4);
+
+            return (await page.locator('canvas').screenshot()).toString(
+                'base64',
+            );
+        };
+        const pictures = [await picture(true), await picture(false)];
+        const seen = await page.evaluate(
+            (places) => {
+                const { eye } = window.workbench.camera;
+
+                return places.map((at) => {
+                    const { x, y } = eye.position
+                        .clone()
+                        .fromArray(at)
+                        .project(eye);
+
+                    return [
+                        Math.round(((x + 1) / 2) * innerWidth),
+                        Math.round(((1 - y) / 2) * innerHeight),
+                    ];
+                });
+            },
+            // The chest of the carrier, and a good to the south-east.
+            [
+                [x + 4, y + 1.2, z],
+                [x + 0.31, y + 0.2, z + 0.74],
+                [x - 5, y + 0.5, z],
+            ],
+        );
+        const changed = [];
+
+        for (const [left, top] of seen) {
+            changed.push(
+                await page.evaluate(changedPixels, {
+                    pictures,
+                    left: left - 8,
+                    top: top - 8,
+                    side: 16,
+                }),
+            );
+        }
+
+        expect(changed[0]).toBeGreaterThan(100);
+        expect(changed[1]).toBeGreaterThan(100);
+        expect(changed[2]).toBeLessThan(20);
+    } finally {
+        await server.close();
+    }
+});
+
 test('the stock is read in a table that does not move the picture', async ({
     page,
 }) => {
@@ -542,6 +683,7 @@ test('a road is planned, given up, built and removed with the mouse', async ({
     const { button, spotSays, roadSays } = roadParts(page);
     const flag = [110, 165] as const;
     const end = [60, 105] as const;
+    const size = await page.locator('canvas').boundingBox();
 
     await page.mouse.click(...flag);
     await button('Place flag').click();
@@ -596,6 +738,11 @@ test('a road is planned, given up, built and removed with the mouse', async ({
     await frames(page, 3);
     await page.mouse.click(60, 150);
     await patiently(button('Remove road')).toBeVisible();
+    await expect(spotSays).toHaveText(
+        'No carrier can reach this road. Connect it to the headquarters.',
+    );
+    await frames(page, 3);
+    expect(await page.locator('canvas').boundingBox()).toEqual(size);
     await expect(button('Place flag')).toBeVisible();
     await button('Remove road').click();
     await patiently(button('Remove road')).toBeHidden();
@@ -891,6 +1038,33 @@ test('leaving a map frees all graphics memory', async ({ page }) => {
                 bench.view.setPreview({ start: 5000, steps: [6, 1, 1] });
                 await new Promise(requestAnimationFrame);
                 bench.view.setPreview({ node: 5100 });
+                // Someone with a load, and more goods than a flag has room for.
+                const good = { kind: 1, target: 5000 };
+                bench.view.setTraffic({
+                    tick: 0,
+                    carriers: [
+                        {
+                            player: 0,
+                            road: 5001,
+                            from: 5001,
+                            to: 5002,
+                            start: 0,
+                            ticks: 20,
+                            load: good,
+                            goal: 5002,
+                        },
+                    ],
+                    goods: Array.from({ length: 10 }, (_, since) => ({
+                        ...good,
+                        player: 0,
+                        at: 5000,
+                        since,
+                        road: 5001,
+                    })),
+                    flags,
+                    roads,
+                });
+                await new Promise(requestAnimationFrame);
                 await new Promise(requestAnimationFrame);
                 const before = { ...bench.memory };
                 const context = document

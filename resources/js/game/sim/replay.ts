@@ -1,4 +1,6 @@
 import type { Command } from './engine';
+import { KINDS } from './goods';
+import type { Kind } from './goods';
 import type { MapSize } from './map';
 
 const command = (
@@ -9,6 +11,21 @@ const command = (
     type: Command['type'] = 'mark',
     steps?: number[],
 ): Command => ({ tick, player, seq, type, node, ...(steps && { steps }) });
+
+const send = (
+    tick: number,
+    player: number,
+    seq: number,
+    node: number,
+    kind: Kind,
+): Command => ({
+    tick,
+    player,
+    seq,
+    type: 'send',
+    node,
+    kind: KINDS.indexOf(kind),
+});
 
 /** One fixed game, played on the test valley of this size. */
 export const REPLAY: {
@@ -42,7 +59,25 @@ export const REPLAY: {
         command(350, 1, 8, 7728, 'unflag'),
         // From the flag of the first headquarters.
         command(360, 0, 8, 6841, 'road', [3, 3, 2]),
+        // Three roads that get carriers, and goods that arrive over two of them.
+        command(370, 0, 9, 7225, 'road', [4, 3, 3, 3, 3]),
+        command(370, 0, 10, 6841, 'road', [6, 6, 6, 1]),
+        command(370, 1, 11, 8761, 'road', [4, 4, 4, 3]),
+        send(400, 0, 11, 7734, 'boards'),
+        send(400, 0, 12, 6460, 'stone'),
+        send(410, 0, 13, 7734, 'logs'),
+        send(500, 0, 14, 7734, 'boards'),
+        // Nobody has one, so it waits until the end.
+        send(500, 0, 15, 6460, 'coins'),
+        send(900, 1, 12, 8885, 'beer'),
         command(1234, 3, 0, 16_000),
+        // Splits a road with a load on it.
+        send(2000, 0, 16, 7734, 'coal'),
+        command(2170, 0, 17, 7479, 'flag'),
+        // The carrier takes his load home, and it goes again on the new road.
+        send(3000, 1, 13, 8885, 'bread'),
+        command(3090, 1, 14, 8760, 'unroad'),
+        command(3600, 1, 15, 8761, 'road', [4, 4, 3, 4]),
         command(5000, 0, 1, 300),
         command(5000, 1, 1, 8200),
         command(9999, 3, 1, 12_345),
@@ -57,4 +92,4 @@ export const REPLAY: {
  * The hash after `REPLAY.ticks`. Every browser must find the same number. It
  * changes only when a rule, the test valley or the map format is changed.
  */
-export const REPLAY_HASH = 4207714957;
+export const REPLAY_HASH = 2231201918;

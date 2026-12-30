@@ -40,15 +40,16 @@ export type Request =
     | { type: 'runTo'; tick: number }
     | { type: 'hash' };
 
-export interface Snapshot {
+/** Left out of a snapshot when they are the same as in the one before. */
+type Changes = Pick<
+    Game,
+    'flags' | 'roads' | 'stocks' | 'carriers' | 'goods' | 'delivered'
+>;
+
+export interface Snapshot extends Partial<Changes> {
     tick: number;
     wind: Wind;
     marks: Game['marks'];
-    /** Left out when they are the same as in the snapshot before. */
-    flags?: Game['flags'];
-    /** The same goes for these. */
-    roads?: Game['roads'];
-    stocks?: Game['stocks'];
 }
 
 export type Reply =
@@ -70,9 +71,7 @@ export class Runner {
     private nextTickAt = 0;
     private lastSnapshotAt = -Infinity;
     private lastSnapshotTick = -1;
-    private sentFlags: Game['flags'] | null = null;
-    private sentRoads: Game['roads'] | null = null;
-    private sentStocks: Game['stocks'] | null = null;
+    private sent: Partial<Changes> = {};
 
     constructor(
         private readonly now: () => number,
@@ -156,19 +155,22 @@ export class Runner {
         const snapshotAt = this.lastSnapshotAt + MS_BETWEEN_SNAPSHOTS;
 
         if (game.tick !== this.lastSnapshotTick && this.now() >= snapshotAt) {
-            const { tick, wind, marks, flags, roads, stocks } = game;
+            const { tick, wind, marks } = game;
+            const { flags, roads, stocks, carriers, goods, delivered } = game;
+            const { sent } = this;
             this.post({
                 type: 'snapshot',
                 tick,
                 wind,
                 marks,
-                ...(flags !== this.sentFlags && { flags }),
-                ...(roads !== this.sentRoads && { roads }),
-                ...(stocks !== this.sentStocks && { stocks }),
+                ...(flags !== sent.flags && { flags }),
+                ...(roads !== sent.roads && { roads }),
+                ...(stocks !== sent.stocks && { stocks }),
+                ...(carriers !== sent.carriers && { carriers }),
+                ...(goods !== sent.goods && { goods }),
+                ...(delivered !== sent.delivered && { delivered }),
             });
-            this.sentFlags = flags;
-            this.sentRoads = roads;
-            this.sentStocks = stocks;
+            this.sent = { flags, roads, stocks, carriers, goods, delivered };
             this.lastSnapshotAt = this.now();
             this.lastSnapshotTick = tick;
         }

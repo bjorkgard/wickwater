@@ -18,11 +18,13 @@ const SHOTS = [
 // query: what follows /world. far: from high up and far away, looking north.
 // headquarters: close to its front.
 // road: a built road between two flags, and a planned one that goes on from there.
+// carriers: two of them bring goods from the headquarters along two roads.
 const GAME_SHOTS = [
     { file: 'game-valley', query: '' },
     { file: 'game-grounds', query: '?map=grounds', far: true },
     { file: 'game-road', query: '', road: true },
     { file: 'game-headquarters', query: '', headquarters: true },
+    { file: 'game-carriers', query: '', carriers: true },
 ];
 const ALL = [...SHOTS, ...GAME_SHOTS].map((shot) => shot.file);
 
@@ -157,6 +159,7 @@ try {
         far = false,
         road = false,
         headquarters = false,
+        carriers = false,
     } of gameShots) {
         await page.goto(GAME + query);
         await page.locator('canvas').waitFor({ timeout: 120_000 });
@@ -234,6 +237,86 @@ try {
             await press('Build road');
             await page.mouse.move(1150, 540);
             await page.getByText(/^Road of \d+ steps$/).waitFor();
+            await page.mouse.move(800, 895);
+        }
+
+        if (carriers) {
+            const press = (name) =>
+                page.getByRole('button', { name, exact: true }).click();
+            const build = async (...steps) => {
+                for (const step of steps) {
+                    await press(step);
+                }
+
+                // Two clicks close together would count as a double click.
+                await page.waitForTimeout(600);
+                await press('Build');
+                await page.waitForTimeout(600);
+            };
+            const southWest = 'South-west';
+            const flag = (i, count) =>
+                page.getByRole('button', {
+                    name: `Build a road from flag ${i} of ${count}`,
+                });
+            await flag(1, 1).press('Enter');
+            await build(southWest, southWest, 'South-east');
+            await press('Build road');
+            await build('West', ...Array(7).fill(southWest));
+
+            // Until both carriers wait on their roads. Then all goods leave in one tick.
+            await press('Top speed');
+            await page.waitForTimeout(500);
+            await press('Pause');
+            await page.waitForTimeout(500);
+            const goods = page.getByLabel('Goods to send');
+
+            for (const kind of [
+                'logs',
+                'boards',
+                'stone',
+                'coal',
+                'beer',
+                'beer',
+            ]) {
+                await goods.selectOption(
+                    await goods
+                        .locator('option', { hasText: kind })
+                        .getAttribute('value'),
+                );
+                await press('Send here');
+            }
+
+            const sent = Number(await page.getByTestId('tick').innerText());
+            await press('Normal speed');
+            // By then both carry something, and two goods lie at the flag between them.
+            await page.waitForFunction(
+                (tick) =>
+                    Number(
+                        document.querySelector('[data-testid="tick"]')
+                            .innerText,
+                    ) >= tick,
+                sent + 558,
+                { timeout: 120_000 },
+            );
+            await press('Pause');
+
+            await flag(2, 3).focus();
+            await page.waitForTimeout(700);
+            await page.mouse.move(800, 390);
+
+            for (let turn = 0; turn < 12; turn++) {
+                await page.mouse.wheel(0, -400);
+                await page.waitForTimeout(100);
+            }
+
+            // The view aims at the ground, so go on until the people are near.
+            await page.locator('canvas').focus();
+
+            for (let i = 0; i < 14; i++) {
+                await page.keyboard.press('ArrowUp');
+            }
+
+            await page.locator('canvas').blur();
             await page.mouse.move(800, 895);
         }
 
