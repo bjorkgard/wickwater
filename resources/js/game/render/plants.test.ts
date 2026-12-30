@@ -1,11 +1,14 @@
 import {
     Box3,
+    Color,
+    Matrix4,
+    MeshDepthMaterial,
     MeshStandardMaterial,
     Raycaster,
     Triangle,
     Vector3,
 } from 'three';
-import type { Mesh } from 'three';
+import type { Mesh, Texture } from 'three';
 import { beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { MAP_SIZES, RESOURCE, TERRAIN } from '../sim/map';
 import type { MapSize } from '../sim/map';
@@ -13,7 +16,7 @@ import { testValley } from '../sim/test-valley';
 import { Ground } from './ground';
 import type { Files } from './look.js';
 import { createPlants, plantsIn, plantSquaresOf } from './plants';
-import type { Kind, Plant } from './plants';
+import type { Kind, Plant, PlantMesh } from './plants';
 import { createTerrain } from './terrain';
 import { Water } from './water';
 
@@ -257,6 +260,72 @@ describe('the drawn plants', () => {
         const ratio = Math.max(...far) / Math.max(...near);
         expect(ratio).toBeGreaterThan(1 / 8);
         expect(ratio).toBeLessThan(1 / 5);
+    });
+
+    it('read their pictures coarsely for shadows, and sharply for the eye', async () => {
+        const plants = await build();
+        const trees = plants.meshes.filter((mesh) =>
+            Array.isArray(mesh.material),
+        );
+        expect(trees.length).toBeGreaterThan(0);
+
+        for (const mesh of trees) {
+            const [{ map: sharp }, bark] =
+                mesh.material as MeshStandardMaterial[];
+            const map = (own: Texture | null) => {
+                const shadow = new MeshDepthMaterial({ map: own });
+                const no = null as never;
+                mesh.onBeforeShadow(no, no, no, no, no, shadow, no);
+
+                return shadow.map;
+            };
+
+            expect(sharp!.anisotropy).toBe(8);
+            expect(map(sharp)!.anisotropy).toBe(1);
+            expect(map(sharp)!.image).toBe(sharp!.image);
+            expect(map(bark.map)).toBe(null);
+        }
+    });
+
+    it('are drawn from the nearest tree to the farthest near the eye', async () => {
+        const plants = await build();
+        const trees = plants.meshes.filter((mesh) =>
+            Array.isArray(mesh.material),
+        );
+        const at = new Matrix4();
+        const place = new Vector3();
+        const color = new Color();
+        const list = (mesh: PlantMesh) =>
+            Array.from({ length: mesh.count }, (_, i) => {
+                mesh.getMatrixAt(i, at);
+                mesh.getColorAt(i, color);
+
+                return [...at.elements, ...color.toArray()].join(' ');
+            }).sort();
+        const before = trees.map(list);
+
+        for (const eye of [
+            new Vector3(256, 20, 220),
+            new Vector3(200, 20, 400),
+        ]) {
+            plants.update(eye, 0);
+            const near = trees.filter(
+                ({ userData }) => eye.distanceTo(userData.middle) < 150,
+            );
+            expect(near.length).toBeGreaterThan(3);
+
+            for (const mesh of near) {
+                const distances = Array.from({ length: mesh.count }, (_, i) => {
+                    mesh.getMatrixAt(i, at);
+
+                    return place.setFromMatrixPosition(at).distanceTo(eye);
+                });
+                expect(distances).toEqual([...distances].sort((a, b) => a - b));
+            }
+        }
+
+        // Every tree is still there, with its own color.
+        expect(trees.map(list)).toEqual(before);
     });
 
     it('hide the tufts far away', async () => {

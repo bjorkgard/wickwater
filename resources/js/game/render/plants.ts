@@ -15,7 +15,7 @@ import {
     Vector2,
     Vector3,
 } from 'three';
-import type { Material } from 'three';
+import type { Material, MeshDepthMaterial } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Wind } from '../sim/engine';
 import { RESOURCE, TERRAIN } from '../sim/map';
@@ -38,6 +38,9 @@ const SQUARE = 16;
  */
 const SIMPLER = 180;
 const FULLER = 160;
+
+/** Meters the eye moves before the trees near it are put in order again. */
+const REORDER = 8;
 
 /** Meters from the eye where tufts have shrunk to nothing. */
 const TUFT_REACH = 110;
@@ -236,7 +239,7 @@ interface Shape {
 }
 
 /** One kind of plant in one square. */
-type PlantMesh = InstancedMesh<BufferGeometry, Material | Material[]>;
+export type PlantMesh = InstancedMesh<BufferGeometry, Material | Material[]>;
 
 /** Builds the plants of the whole map, and lets the page work in between. */
 export async function createPlants(
@@ -362,10 +365,15 @@ export class Plants {
             const isLow = kind === 'reed' || kind === 'tuft';
             mesh.castShadow = !isLow;
             mesh.receiveShadow = true;
+            mesh.onBeforeShadow = useCoarsePicture;
             // Drawn before the land, so the land they hide costs nothing.
             mesh.renderOrder = -1;
             mesh.computeBoundingSphere();
-            mesh.userData = { kind, middle: mesh.boundingSphere!.center };
+            mesh.userData = {
+                kind,
+                middle: mesh.boundingSphere!.center,
+                orderedFrom: new Vector3(Infinity),
+            };
             this.meshes.push(mesh);
 
             if (isLow) {
@@ -398,6 +406,14 @@ export class Plants {
                 mesh.geometry = far;
             } else if (distance < FULLER) {
                 mesh.geometry = near;
+            }
+
+            if (
+                Array.isArray(mesh.material) &&
+                mesh.geometry === near &&
+                eye.distanceTo(mesh.userData.orderedFrom as Vector3) > REORDER
+            ) {
+                nearestFirst(mesh, eye);
             }
         }
 
@@ -491,6 +507,38 @@ const BEND = `#include <begin_vertex>
     transformed *= 1. - smoothstep(uBend.y * .6, uBend.y, distance(cameraPosition, root));
 }`;
 
+/**
+ * Puts the trees of a square in order, so the graphics card can skip the many
+ * leaves that nearer trees hide.
+ */
+function nearestFirst(mesh: PlantMesh, eye: Vector3): void {
+    const { instanceMatrix: places, instanceColor: colors } = mesh;
+    const [oldPlaces, oldColors] = [places.clone(), colors!.clone()];
+    const at = new Matrix4();
+    const place = new Vector3();
+    Array.from({ length: mesh.count }, (_, i) => {
+        mesh.getMatrixAt(i, at);
+
+        return { i, distance: place.setFromMatrixPosition(at).distanceTo(eye) };
+    })
+        .sort((a, b) => a.distance - b.distance)
+        .forEach(({ i }, to) => {
+            places.copyAt(to, oldPlaces, i);
+            colors!.copyAt(to, oldColors, i);
+        });
+    places.needsUpdate = colors!.needsUpdate = true;
+    (mesh.userData.orderedFrom as Vector3).copy(eye);
+}
+
+/** Leaves throw shadows with the coarse copy of their picture. */
+const useCoarsePicture: PlantMesh['onBeforeShadow'] = (...all) => {
+    const material = all[5] as MeshDepthMaterial;
+
+    if (material.map) {
+        material.map = material.map.userData.coarse as CanvasTexture;
+    }
+};
+
 function picture(
     files: Files,
     draw: (context: CanvasRenderingContext2D) => void,
@@ -501,7 +549,12 @@ function picture(
     const texture = new CanvasTexture(canvas);
     texture.colorSpace = SRGBColorSpace;
     texture.anisotropy = 8;
-    files.scans.push(texture);
+    // Sharp reads from the side took half the time of drawing the shadows of a
+    // forest, and shadows do not show them.
+    const coarse = texture.clone();
+    coarse.anisotropy = 1;
+    texture.userData.coarse = coarse;
+    files.scans.push(texture, coarse);
 
     return texture;
 }

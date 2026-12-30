@@ -116,8 +116,13 @@ export async function createWorldView(
         ]);
         renderer = new WebGLRenderer({
             canvas,
-            antialias: false,
-            powerPreference: 'high-performance',
+            // Not see-through, or the screen has to mix it with the page behind
+            // it in every frame. three.js cannot ask for that itself.
+            context: canvas.getContext('webgl2', {
+                alpha: false,
+                antialias: false,
+                powerPreference: 'high-performance',
+            })!,
         });
     } catch (error) {
         hasFailed = true;

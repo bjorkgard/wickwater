@@ -69,6 +69,15 @@ test('the valley is drawn from our own files, and a click marks a node', async (
     await openValley(page);
     expect(scans).toContain('/scans/sparse_grass_diff_1k.jpg');
     expect(scans.some((scan) => scan.endsWith('.hdr'))).toBe(true);
+    // A canvas that may be see-through costs the screen more in every frame.
+    expect(
+        await page
+            .locator('canvas')
+            .evaluate(
+                (canvas: HTMLCanvasElement) =>
+                    canvas.getContext('webgl2')!.getContextAttributes()!.alpha,
+            ),
+    ).toBe(false);
 
     // One color all over would mean that nothing was drawn.
     const picture = await page.locator('canvas').screenshot();
