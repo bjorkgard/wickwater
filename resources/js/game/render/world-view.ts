@@ -139,7 +139,9 @@ export async function createWorldView(
     };
     canvas.addEventListener('webglcontextlost', lose);
 
-    const sharpness = Math.min(devicePixelRatio, 1.5);
+    // At full sharpness a huge map is too slow on a wide screen.
+    const full = Math.min(devicePixelRatio, 1.5);
+    const sharpness = 0.8 * full;
     renderer.setPixelRatio(sharpness);
     renderer.info.autoReset = false;
 
@@ -227,14 +229,12 @@ export async function createWorldView(
     nowhere.dispose();
     plain.dispose();
 
-    // Below 1 already when the browser is zoomed out.
-    const lower = Math.min(1, sharpness);
     const quality = new Quality(
         [
-            () => renderer.setPixelRatio(lower),
+            () => renderer.setPixelRatio(Math.min(1, sharpness)),
             () => (look.o.steps = 6),
             () => plants.thin(),
-            () => renderer.setPixelRatio(0.8 * lower),
+            () => renderer.setPixelRatio(0.8 * Math.min(1, full)),
         ],
         performance.now() + SETTLE,
     );

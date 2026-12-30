@@ -298,9 +298,9 @@ export class Marker {
     ) {
         // Soot, Tallow, Soot. Each band has its own corners, so colors do not mix.
         const bands = [
-            [radius - 0.12, radius, SOOT],
-            [radius, radius + 0.3, TALLOW],
-            [radius + 0.3, radius + 0.42, SOOT],
+            [radius - 0.15, radius, SOOT],
+            [radius, radius + 0.45, TALLOW],
+            [radius + 0.45, radius + 0.6, SOOT],
         ] as const;
         this.circles = bands.flatMap(([inner, outer]) => [inner, outer]);
         const colors: number[] = [];

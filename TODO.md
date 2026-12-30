@@ -82,7 +82,7 @@ Current version: **0.0.0** (0.1.0 in progress)
       Done when: it works with mouse, trackpad and touch.
 - [x] **0.2.7** Add node picking with a hover marker.
       Done when: the correct node is picked on steep slopes and at every zoom level.
-- [ ] **0.2.8** Draw realistic trees, rocks and reeds with instancing, map squares and simpler far shapes.
+- [x] **0.2.8** Draw realistic trees, rocks and reeds with instancing, map squares and simpler far shapes.
       Done when: a huge map holds 60 frames per second on your computer.
 
 ## 0.3.0 Roads and carriers

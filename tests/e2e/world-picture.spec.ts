@@ -245,9 +245,9 @@ test('nothing is drawn when the picture is lost while it loads', async ({
 });
 
 for (const { screen, sharpness } of [
-    { screen: 1.5, sharpness: [1.5, 1, 1, 1, 0.8] },
+    { screen: 1.5, sharpness: [1.2, 1, 1, 1, 0.8] },
     // A browser that is zoomed out.
-    { screen: 0.5, sharpness: [0.5, 0.5, 0.5, 0.5, 0.4] },
+    { screen: 0.5, sharpness: [0.4, 0.4, 0.4, 0.4, 0.4] },
 ]) {
     test.describe(`with ${screen} pixels per CSS pixel`, () => {
         test.use({ deviceScaleFactor: screen });
