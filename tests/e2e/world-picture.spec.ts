@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { opening, openValley } from './valley';
+import {
+    expectOtherNode,
+    opening,
+    openValley,
+    pickedNode,
+    spot,
+} from './valley';
 
 // Draws without a graphics card, as in CI, so the window is small. With reduced
 // motion the camera stops at once, because every frame is slow.
@@ -12,7 +18,10 @@ test.use({
 });
 test.describe.configure({ timeout: 300_000 });
 
-test('the valley is drawn from our own files', async ({ page, baseURL }) => {
+test('the valley is drawn from our own files, and a click marks a node', async ({
+    page,
+    baseURL,
+}) => {
     const problems: string[] = [];
     const scans: string[] = [];
     page.on('pageerror', (error) => problems.push(error.message));
@@ -65,7 +74,48 @@ test('the valley is drawn from our own files', async ({ page, baseURL }) => {
     }, picture.toString('base64'));
     expect(shades).toBeGreaterThan(8);
 
+    const { x, y } = await spot(page);
+    await expect(pickedNode(page)).toHaveText('None');
+    const pick = () => page.mouse.click(x, y);
+    const node = await expectOtherNode(page, pick, 'None');
+    expect(node).toMatch(/^\d+$/);
     expect(problems).toEqual([]);
+});
+
+test.describe('on a touch screen', () => {
+    test.use({ hasTouch: true });
+
+    test('one finger pans, two zoom, a tap marks', async ({ page }) => {
+        await openValley(page);
+        const { x, y } = await spot(page);
+        const pick = () => page.touchscreen.tap(x, y);
+        const session = await page.context().newCDPSession(page);
+        const touch = (
+            type: 'touchStart' | 'touchMove' | 'touchEnd',
+            ...fingers: [number, number][]
+        ) =>
+            session.send('Input.dispatchTouchEvent', {
+                type,
+                touchPoints: fingers.map(([fingerX, fingerY], id) => ({
+                    x: fingerX,
+                    y: fingerY,
+                    id,
+                })),
+            });
+        let node = await expectOtherNode(page, pick, 'None');
+
+        await touch('touchStart', [x, y]);
+        await touch('touchMove', [x + 60, y - 40]);
+        await touch('touchEnd');
+        node = await expectOtherNode(page, pick, node);
+
+        await touch('touchStart', [x, y]);
+        await touch('touchStart', [x, y], [x + 60, y]);
+        await touch('touchMove', [x - 40, y], [x + 140, y]);
+        await touch('touchEnd', [x - 40, y]);
+        await touch('touchEnd');
+        await expectOtherNode(page, pick, node);
+    });
 });
 
 test('a missing scan is named, and Try again opens the valley', async ({

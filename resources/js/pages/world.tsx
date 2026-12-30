@@ -169,7 +169,7 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
     useEffect(() => {
         if (picture && snapshot) {
             picture.setWind(snapshot.wind);
-            picture.setMarks(snapshot.marks);
+            picture.setMark(snapshot.marks[PLAYER]);
         }
     }, [picture, snapshot]);
 

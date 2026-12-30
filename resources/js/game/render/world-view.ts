@@ -4,6 +4,7 @@ import type { GameMap } from '../sim/map';
 import { MapCamera } from './camera';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
+import { Picking } from './picking';
 import { createTerrain, partsOf } from './terrain';
 import { Water } from './water';
 
@@ -22,14 +23,14 @@ export interface WorldViewOptions {
     onProgress: (done: number, total: number) => void;
     /** The graphics context is gone. Nothing is drawn after this. */
     onLost: () => void;
-    /** Nothing calls it until there is picking (0.2.7). */
+    /** The visitor clicked or tapped a node. */
     onPick: (node: number) => void;
 }
 
 export interface WorldView {
     setWind: (wind: Wind) => void;
-    /** The node each player has marked, or -1. */
-    setMarks: (marks: Int32Array) => void;
+    /** The node to keep marked, or -1. */
+    setMark: (node: number) => void;
     /** Kept up to date while the view runs. */
     stats: {
         fps: number;
@@ -51,7 +52,7 @@ export interface WorldView {
 export async function createWorldView(
     canvas: HTMLCanvasElement,
     map: GameMap,
-    { calm, onProgress, onLost }: WorldViewOptions,
+    { calm, onProgress, onLost, onPick }: WorldViewOptions,
 ): Promise<WorldView> {
     let done = 0;
     let hasFailed = false;
@@ -111,6 +112,14 @@ export async function createWorldView(
 
     const view = new MapCamera(ground, calm, canvas);
     const camera = view.eye;
+    const picking = new Picking({
+        canvas,
+        eye: camera,
+        ground,
+        terrain,
+        onPick,
+    });
+    scene.add(...picking.markers);
     let shadowReach = 0;
     const move = () => {
         view.update();
@@ -174,6 +183,7 @@ export async function createWorldView(
         }
 
         move();
+        picking.update();
         look.render();
         stats.frames++;
         stats.drawCalls = renderer.info.render.calls;
@@ -197,14 +207,14 @@ export async function createWorldView(
     return {
         // Nothing bends in the wind until there are plants (0.2.8).
         setWind: () => {},
-        // The marker comes with picking (0.2.7).
-        setMarks: () => {},
+        setMark: (node) => picking.setMark(node),
         stats,
         dispose: () => {
             canvas.removeEventListener('webglcontextlost', lose);
             resizes.disconnect();
             renderer.setAnimationLoop(null);
             view.dispose();
+            picking.dispose();
 
             for (const mesh of terrain) {
                 mesh.geometry.dispose();
