@@ -1,4 +1,9 @@
-import { Scene, WebGLRenderer } from 'three';
+import {
+    MeshBasicMaterial,
+    Scene,
+    WebGLRenderer,
+    WebGLRenderTarget,
+} from 'three';
 import type { Wind } from '../sim/engine';
 import type { GameMap } from '../sim/map';
 import { MapCamera } from './camera';
@@ -7,7 +12,7 @@ import { Files, Look, sky } from './look.js';
 import { Picking } from './picking';
 import { createPlants } from './plants';
 import { Quality } from './quality';
-import { createTerrain, partsOf } from './terrain';
+import { createTerrain, partsOf, simplifyFar } from './terrain';
 import { Water } from './water';
 
 /**
@@ -118,7 +123,6 @@ export async function createWorldView(
         throw error;
     }
 
-    scene.add(...terrain, stones, ...plants.meshes);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     renderer.info.autoReset = false;
 
@@ -183,6 +187,29 @@ export async function createWorldView(
         await rest();
     }
 
+    // Upload the meshes too, or each holds up the frame in which it is first seen.
+    // They go through a scene of their own that draws nothing, out of sight.
+    const upload = new Scene();
+    const plain = new MeshBasicMaterial();
+    const nowhere = new WebGLRenderTarget(1, 1);
+    upload.overrideMaterial = plain;
+
+    for (const mesh of [...terrain, stones, ...plants.meshes]) {
+        mesh.frustumCulled = false;
+        mesh.geometry.setDrawRange(0, 0);
+        upload.add(mesh);
+        renderer.setRenderTarget(nowhere);
+        renderer.render(upload, camera);
+        mesh.geometry.setDrawRange(0, Infinity);
+        mesh.frustumCulled = true;
+        scene.add(mesh);
+        await rest();
+    }
+
+    renderer.setRenderTarget(null);
+    nowhere.dispose();
+    plain.dispose();
+
     const quality = new Quality([
         () => renderer.setPixelRatio(1),
         () => (look.o.steps = 6),
@@ -202,6 +229,7 @@ export async function createWorldView(
         }
 
         move();
+        simplifyFar(terrain, camera.position);
         plants.update(camera.position, now);
         picking.update();
         look.render();

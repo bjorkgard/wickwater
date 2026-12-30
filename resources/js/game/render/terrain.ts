@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, Mesh, Vector2 } from 'three';
-import type { MeshStandardMaterial } from 'three';
+import type { MeshStandardMaterial, Vector3 } from 'three';
 import { neighbour, TERRAIN } from '../sim/map';
 import type { GameMap, MapSize } from '../sim/map';
 import {
@@ -22,6 +22,16 @@ const SQUARE = 32;
 
 /** Every node distance is cut in this many parts, so hills look round. */
 const SPLIT = 3;
+
+/**
+ * Meters from the eye to a land square where it changes to fewer triangles, and
+ * where it changes back. The gap stops flicker.
+ */
+const SIMPLER = 120;
+const FULLER = 105;
+
+/** Land less than this many meters above the water keeps all its triangles. */
+const BANK = 0.5;
 
 /** Corners along one side of each loop around the map. */
 const LOOP_SIDE = 256;
@@ -73,11 +83,17 @@ export async function createTerrain(
         mesh.receiveShadow = true;
         mesh.castShadow = castShadow;
         meshes.push(mesh);
+
+        return mesh;
     };
 
     for (const [column, row] of squaresOf(ground.map.size)) {
         const square = landSquare(ground, kinds, column, row);
-        add(square, land, true);
+        square.computeBoundingBox();
+        add(square, land, true).userData = {
+            near: square.index,
+            far: farIndex(square, ...extent(ground, column, row)),
+        };
         add(waterOver(water, square), water.material);
         onPart();
         await rest();
@@ -93,6 +109,26 @@ export async function createTerrain(
 }
 
 type LandMesh = Mesh<BufferGeometry, MeshStandardMaterial>;
+
+/**
+ * Draws squares far from the eye with fewer triangles. Every triangle side costs
+ * extra in the smoothing of edges. Call it once per frame.
+ */
+export function simplifyFar(terrain: LandMesh[], eye: Vector3): void {
+    for (const { geometry, userData } of terrain) {
+        if (!userData.far) {
+            continue;
+        }
+
+        const distance = geometry.boundingBox!.distanceToPoint(eye);
+
+        if (distance > SIMPLER) {
+            geometry.setIndex(userData.far as BufferAttribute);
+        } else if (distance < FULLER) {
+            geometry.setIndex(userData.near as BufferAttribute);
+        }
+    }
+}
 
 export function partsOf(size: MapSize): number {
     return squaresOf(size).length + 1;
@@ -318,6 +354,90 @@ function gridIndex(columns: number, rows: number, split: number): Uint32Array {
     return new Uint32Array(index);
 }
 
+/**
+ * Fewer triangles over the corners of a land square: one fan for each node
+ * distance. Banks and the sides of the square keep every corner, so the
+ * waterline stays where it is and no gap opens to the next square.
+ */
+export function farIndex(
+    square: BufferGeometry,
+    columns: number,
+    rows: number,
+): BufferAttribute {
+    const all = square.index!.array;
+    const above = square.attributes.aAbove;
+    const width = columns * SPLIT + 1;
+    const isFine = new Uint8Array(columns * rows);
+
+    for (let cell = 0; cell < isFine.length; cell++) {
+        const [column, row] = [cell % columns, Math.floor(cell / columns)];
+
+        for (let down = 0; down <= SPLIT; down++) {
+            for (let along = 0; along <= SPLIT; along++) {
+                const corner =
+                    (row * SPLIT + down) * width + column * SPLIT + along;
+
+                if (above.getX(corner) < BANK) {
+                    isFine[cell] = 1;
+                }
+            }
+        }
+    }
+
+    const needsAll = (column: number, row: number) =>
+        column < 0 ||
+        row < 0 ||
+        column === columns ||
+        row === rows ||
+        isFine[row * columns + column] === 1;
+    const index: number[] = [];
+
+    for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) {
+            const first = (row * width + column) * SPLIT;
+
+            if (needsAll(column, row)) {
+                for (let down = 0; down < SPLIT; down++) {
+                    const from =
+                        ((row * SPLIT + down) * columns + column) * SPLIT * 6;
+                    index.push(...all.slice(from, from + SPLIT * 6));
+                }
+
+                continue;
+            }
+
+            // Once around the cell, the same way as the triangles turn.
+            const ring: number[] = [];
+            const sides: [from: number, step: number, isWhole: boolean][] = [
+                [first, width, needsAll(column - 1, row)],
+                [first + width * SPLIT, 1, needsAll(column, row + 1)],
+                [
+                    first + (width + 1) * SPLIT,
+                    -width,
+                    needsAll(column + 1, row),
+                ],
+                [first + SPLIT, -1, needsAll(column, row - 1)],
+            ];
+
+            for (const [from, step, isWhole] of sides) {
+                for (let i = 0; i < (isWhole ? SPLIT : 1); i++) {
+                    ring.push(from + step * i);
+                }
+            }
+
+            ring.forEach((corner, i) =>
+                index.push(
+                    corner,
+                    ring[(i + 1) % ring.length],
+                    first + width + 1,
+                ),
+            );
+        }
+    }
+
+    return new BufferAttribute(new Uint32Array(index), 1);
+}
+
 /** How far each loop lies from the map: close together at first. */
 function loopDistances(): number[] {
     const distances: number[] = [];
@@ -482,24 +602,31 @@ function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
             color: `{
                 float n = vn(vWp.xz * .05) * .6 + vn(vWp.xz * .4) * .4, up = normalize(vWn).y;
                 float big = smoothstep(0., 300., length(max(vec2(0.), max(-vWp.xz, vWp.xz - uMap))));
-                vec3 third = vec3(.33), mud = tri(tMud).rgb, dry = tri(tDry).rgb;
                 float speck = vn(vWp.xz * .09) * .4 + vn(vWp.xz * .7) * .35 + vn(vWp.xz * 2.3) * .25;
                 // Noise moves the border between two kinds, so the grid does not show.
                 vec4 kind = smoothstep(.2, .8, vKind + (speck - .5) * 1.1);
+                // A picture is read only where it shows.
+                float withered = smoothstep(.3, .85, speck) * .75, bank = max(smoothstep(.45, .05, vAbove + (n - .5) * .4), kind.z * .7);
+                vec3 dry = withered + kind.x > 0. ? tri(tDry).rgb : vec3(0.), mud = bank + kind.x > 0. ? tri(tMud).rgb : vec3(0.);
                 // Grass is gold in the valley and grey-green on the hills.
                 float high = max(big, smoothstep(3., 16., vAbove));
                 vec3 g = diffuseColor.rgb * mix(vec3(.54, .65, .28), vec3(.37, .50, .92), high);
-                g = mix(g, dry * mix(vec3(.56, .55, .29), vec3(.46, .53, .62), high), smoothstep(.3, .85, speck) * .75);
+                g = mix(g, dry * mix(vec3(.56, .55, .29), vec3(.46, .53, .62), high), withered);
                 g = mix(g, mix(dry * vec3(.42, .40, .17), mud * vec3(.5, .56, .4), smoothstep(.35, .7, speck)), kind.x * .85);
-                float bank = max(smoothstep(.45, .05, vAbove + (n - .5) * .4), kind.z * .7);
                 g = mix(g, mud * vec3(1., .92, .8), bank * .85);
-                vec3 bp = vWp * .021, bt = texture2D(tRock, bp.zy).rgb * gW.x + texture2D(tRock, bp.xz).rgb * gW.y + texture2D(tRock, bp.xy).rgb * gW.z;
-                vec3 rk = mix(tri(tRock).rgb, bt, .3 + .7 * big) * vec3(.54, .67, .94);
-                float grain = dot(rk, third);
-                g = mix(g, rk, smoothstep(.86, .66, up - kind.y * .04 + (n - .5) * .22) * smoothstep(.4, 2., vAbove));
+                float stony = smoothstep(.86, .66, up - kind.y * .04 + (n - .5) * .22) * smoothstep(.4, 2., vAbove);
                 float edge = vKind.w * (1. - vKind.w) * 4., cover = vKind.w + ((n - .5) * .8 + (speck - .5) * 1.2) * edge;
-                float snow = cover * smoothstep(.5, .74, up + (n - .5) * .2 + (grain - .3) * .5);
-                g = mix(g, vec3(.48, .495, .515), smoothstep(.25, .8, snow + (grain - .32) * 1.1));
+                if (stony > 0. || cover > 0.) {
+                    vec3 bp = vWp * .021, bx = gX * (.021 / uM.x), by = gY * (.021 / uM.x), bt = vec3(0.);
+                    if (gW.x > 0.) bt += textureGrad(tRock, bp.zy, bx.zy, by.zy).rgb * gW.x;
+                    if (gW.y > 0.) bt += textureGrad(tRock, bp.xz, bx.xz, by.xz).rgb * gW.y;
+                    if (gW.z > 0.) bt += textureGrad(tRock, bp.xy, bx.xy, by.xy).rgb * gW.z;
+                    vec3 rk = mix(tri(tRock).rgb, bt, .3 + .7 * big) * vec3(.54, .67, .94);
+                    float grain = dot(rk, vec3(.33));
+                    g = mix(g, rk, stony);
+                    float snow = cover * smoothstep(.5, .74, up + (n - .5) * .2 + (grain - .3) * .5);
+                    g = mix(g, vec3(.48, .495, .515), smoothstep(.25, .8, snow + (grain - .32) * 1.1));
+                }
                 g *= mix(.42, 1., smoothstep(-.1, .5, vAbove + (n - .5) * .3));
                 diffuseColor.rgb = g;
             }`,

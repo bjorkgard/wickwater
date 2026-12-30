@@ -356,6 +356,8 @@ export class Plants {
             const isLow = kind === 'reed' || kind === 'tuft';
             mesh.castShadow = !isLow;
             mesh.receiveShadow = true;
+            // Drawn before the land, so the land they hide costs nothing.
+            mesh.renderOrder = -1;
             mesh.computeBoundingSphere();
             mesh.userData = { kind, middle: mesh.boundingSphere!.center };
             this.meshes.push(mesh);
