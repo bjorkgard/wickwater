@@ -1,14 +1,17 @@
-import { PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
+import { Scene, WebGLRenderer } from 'three';
 import type { Wind } from '../sim/engine';
 import type { GameMap } from '../sim/map';
+import { MapCamera } from './camera';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
 import { createTerrain, partsOf } from './terrain';
 import { Water } from './water';
 
-/** Meters from the eye to the river, and which way the eye lies from it. */
-const DISTANCE = 140;
-const DIRECTION = new Vector3(-0.42, 0.62, 0.66).normalize();
+/**
+ * Shadows reach further when the eye is further away, in steps of this many
+ * meters. A smooth change would make their edges crawl.
+ */
+const SHADOW_STEP = 40;
 
 /** Milliseconds of building before the page gets a turn. */
 const WORK_SLICE = 8;
@@ -106,16 +109,24 @@ export async function createWorldView(
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     renderer.info.autoReset = false;
 
-    const camera = new PerspectiveCamera(34, 1, 1, 9000);
-    const target = riverNearMiddle(ground);
-    camera.position.copy(target).addScaledVector(DIRECTION, DISTANCE);
-    camera.position.y = Math.max(
-        camera.position.y,
-        ground.height(camera.position.x, camera.position.z) + 6,
-    );
-    camera.lookAt(target);
-    sun.spread(DISTANCE * 1.2);
-    sun.follow(target);
+    const view = new MapCamera(ground, calm, canvas);
+    const camera = view.eye;
+    let shadowReach = 0;
+    const move = () => {
+        view.update();
+        const reach =
+            Math.ceil(camera.position.distanceTo(view.target) / SHADOW_STEP) *
+            SHADOW_STEP *
+            1.2;
+
+        if (reach !== shadowReach) {
+            shadowReach = reach;
+            sun.spread(reach);
+        }
+
+        sun.follow(view.target);
+    };
+    move();
 
     const frame = canvas.parentElement ?? canvas;
     const resize = () => {
@@ -162,6 +173,7 @@ export async function createWorldView(
             water.time.value = now / 1000;
         }
 
+        move();
         look.render();
         stats.frames++;
         stats.drawCalls = renderer.info.render.calls;
@@ -192,6 +204,7 @@ export async function createWorldView(
             canvas.removeEventListener('webglcontextlost', lose);
             resizes.disconnect();
             renderer.setAnimationLoop(null);
+            view.dispose();
 
             for (const mesh of terrain) {
                 mesh.geometry.dispose();
@@ -209,22 +222,4 @@ export async function createWorldView(
             renderer.forceContextLoss();
         },
     };
-}
-
-function riverNearMiddle(ground: Ground): Vector3 {
-    const { flow } = ground.map;
-    let nearest = new Vector3(ground.width / 2, 0, ground.depth / 2);
-    let shortest = Infinity;
-
-    for (let node = 0; node < flow.length; node++) {
-        const { x, z } = ground.position(node);
-        const distance = Math.hypot(x - ground.width / 2, z - ground.depth / 2);
-
-        if (flow[node] > 0 && distance < shortest) {
-            shortest = distance;
-            nearest = new Vector3(x, ground.waterLevel(x, z), z);
-        }
-    }
-
-    return nearest;
 }
