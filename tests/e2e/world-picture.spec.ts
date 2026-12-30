@@ -1,12 +1,22 @@
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { Ground } from '../../resources/js/game/render/ground';
+import { testValley } from '../../resources/js/game/sim/test-valley';
 import {
     expectOtherNode,
+    frames,
     opening,
     openValley,
     pickedNode,
     spot,
 } from './valley';
-import { openWorkbench, serveModules } from './workbench';
+import { openCanvas, openWorkbench, serveModules } from './workbench';
+
+declare global {
+    interface Window {
+        contexts: WebGL2RenderingContext[];
+    }
+}
 
 // Draws without a graphics card, as in CI, so the window is small. With reduced
 // motion the camera stops at once, because every frame is slow.
@@ -80,6 +90,20 @@ test('the valley is drawn from our own files, and a click marks a node', async (
     const pick = () => page.mouse.click(x, y);
     const node = await expectOtherNode(page, pick, 'None');
     expect(node).toMatch(/^\d+$/);
+
+    // The ring under the mouse must go first, so only the mark is left.
+    await page.mouse.move(0, 0);
+    await page.getByRole('button', { name: 'Pause' }).hover();
+    await frames(page, 3);
+    const marked = await page.locator('canvas').screenshot();
+    const corner = (await page.locator('canvas').boundingBox())!;
+    const changed = await page.evaluate(changedPixels, {
+        pictures: [picture, marked].map((png) => png.toString('base64')),
+        left: x - corner.x - 30,
+        top: y - corner.y - 30,
+        side: 60,
+    });
+    expect(changed).toBeGreaterThan(10);
     expect(problems).toEqual([]);
 });
 
@@ -173,24 +197,7 @@ test('the visitor sees the progress, and is told when the picture is lost', asyn
 test('the visitor is told when the picture is lost while it loads', async ({
     page,
 }) => {
-    await page.addInitScript(() => {
-        const canvases = HTMLCanvasElement.prototype as {
-            getContext: (this: HTMLCanvasElement, ...all: unknown[]) => unknown;
-        };
-        const create = canvases.getContext;
-        canvases.getContext = function (...all) {
-            const context = create.apply(this, all);
-
-            // The page also tries WebGL on a canvas that is never shown.
-            if (this.isConnected && context instanceof WebGL2RenderingContext) {
-                setTimeout(() =>
-                    context.getExtension('WEBGL_lose_context')!.loseContext(),
-                );
-            }
-
-            return context;
-        };
-    });
+    await watchContexts(page, true);
 
     await page.goto('/world');
     const lost = page.getByText(
@@ -207,19 +214,30 @@ test('leaving the valley frees all graphics memory', async ({ page }) => {
 
     try {
         await openWorkbench(page, server, 128);
-        const [before, after] = await page.evaluate(async () => {
-            const bench = window.workbench;
+        const { before, after, isContextLost } = await page.evaluate(
+            async () => {
+                const bench = window.workbench;
 
-            while (bench.view.stats.frames < 3) {
-                await new Promise(requestAnimationFrame);
-            }
+                while (bench.view.stats.frames < 3) {
+                    await new Promise(requestAnimationFrame);
+                }
 
-            const drawn = { ...bench.memory };
-            bench.view.dispose();
+                const before = { ...bench.memory };
+                const context = document
+                    .querySelector('canvas')!
+                    .getContext('webgl2')!;
+                bench.view.dispose();
 
-            return [drawn, { ...bench.memory }];
-        });
+                return {
+                    before,
+                    after: { ...bench.memory },
+                    isContextLost: context.isContextLost(),
+                };
+            },
+        );
 
+        // Browsers allow only a few contexts at a time, so it is given back.
+        expect(isContextLost).toBe(true);
         expect(before.geometries).toBeGreaterThan(0);
         expect(before.textures).toBeGreaterThan(0);
         expect(after).toEqual({ geometries: 0, textures: 0 });
@@ -227,3 +245,322 @@ test('leaving the valley frees all graphics memory', async ({ page }) => {
         await server.close();
     }
 });
+
+test('leaving the page while the valley loads gives the graphics back', async ({
+    page,
+    baseURL,
+}) => {
+    await watchContexts(page);
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/scans/*.hdr', async (route) => {
+        await released;
+        await route.continue();
+    });
+    // No page links to the valley yet, so another link leads there.
+    await page.route('**/register', (route) =>
+        route.continue({ url: `${baseURL}/world` }),
+    );
+
+    await page.goto('/login');
+    await page.getByRole('link', { name: 'Sign up' }).click();
+    await expect(
+        page.getByText(/^Opening the valley, \d+ of \d+$/),
+    ).toBeVisible({ timeout: 60_000 });
+    await page.goBack();
+    await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
+    release();
+
+    // The first one is the page's check whether the browser can draw at all.
+    await expect
+        .poll(
+            () =>
+                page.evaluate(() =>
+                    window.contexts.map((context) => context.isContextLost()),
+                ),
+            { timeout: 60_000 },
+        )
+        .toEqual([true, true]);
+});
+
+test('the picture keeps up with the window, the camera and calm mode', async ({
+    page,
+}) => {
+    const server = await serveModules();
+
+    try {
+        await openWorkbench(page, server, 128);
+        await frames(page, 4);
+
+        await test.step('the water stands still with reduced motion', async () => {
+            expect(
+                await page.evaluate(() => window.workbench.water.time.value),
+            ).toBe(0);
+        });
+        await test.step('another window shape does not stretch it', async () => {
+            await page.setViewportSize({ width: 600, height: 400 });
+            const shape = () =>
+                page.evaluate(() => {
+                    const { eye } = window.workbench.camera;
+                    const across = eye.projectionMatrix.elements;
+                    const { width, height } = document.querySelector('canvas')!;
+
+                    return [width / height, across[5] / across[0]].map(
+                        (value) => value.toFixed(3),
+                    );
+                });
+            await expect
+                .poll(shape, { timeout: 60_000 })
+                .toEqual(['1.500', '1.500']);
+        });
+        await test.step('a click uses the camera of its own frame', async () => {
+            await page.evaluate(() => {
+                const bench = window.workbench;
+                const x = bench.camera.target.x + 100;
+                const { z } = bench.camera.target;
+                // The camera jumps in the frame that also handles the click.
+                document
+                    .querySelector('canvas')!
+                    .addEventListener('pointerup', () => {
+                        bench.fly = ({ target, eye }) => {
+                            target.set(x, target.y, z);
+                            eye.position.set(x, target.y + 120, z + 30);
+                        };
+                    });
+            });
+            await page.mouse.click(300, 200);
+            const seen = () =>
+                page.evaluate(() => {
+                    const { picked, camera } = window.workbench;
+                    const { x, z } = camera.target;
+
+                    return { node: picked[0], x, z };
+                });
+            await expect
+                .poll(async () => (await seen()).node, { timeout: 60_000 })
+                .toBeDefined();
+            const { node, x, z } = await seen();
+            const at = new Ground(testValley(128)).position(node);
+            // The middle of the picture shows the target.
+            expect(Math.hypot(at.x - x, at.z - z)).toBeLessThan(5);
+        });
+    } finally {
+        await server.close();
+    }
+});
+
+test('the water runs downstream, and so do the wakes of its stones', async ({
+    page,
+}) => {
+    const server = await serveModules();
+
+    try {
+        await openCanvas(page, server);
+        const { flows, wakes } = await page.evaluate(drawWater);
+
+        for (const { downstream, upstream } of flows) {
+            expect(downstream).toBeLessThan(upstream / 1.5);
+        }
+
+        expect(wakes.length).toBeGreaterThan(10);
+
+        for (const { downstream, upstream } of wakes) {
+            expect(downstream).toBeGreaterThan(upstream + 10);
+        }
+    } finally {
+        await server.close();
+    }
+});
+
+/**
+ * Keeps every WebGL context of the page in `window.contexts`, and can lose the
+ * one of the picture as soon as it exists.
+ */
+async function watchContexts(page: Page, losesPicture = false): Promise<void> {
+    await page.addInitScript((loses) => {
+        const canvases = HTMLCanvasElement.prototype as {
+            getContext: (this: HTMLCanvasElement, ...all: unknown[]) => unknown;
+        };
+        const create = canvases.getContext;
+        window.contexts = [];
+        canvases.getContext = function (...all) {
+            const context = create.apply(this, all);
+
+            if (context instanceof WebGL2RenderingContext) {
+                window.contexts.push(context);
+
+                // The page also tries WebGL on a canvas that is never shown.
+                if (loses && this.isConnected) {
+                    setTimeout(() =>
+                        context
+                            .getExtension('WEBGL_lose_context')!
+                            .loseContext(),
+                    );
+                }
+            }
+
+            return context;
+        };
+    }, losesPicture);
+}
+
+/** Runs in the page: how many pixels of a square differ clearly. */
+async function changedPixels({
+    pictures,
+    left,
+    top,
+    side,
+}: {
+    pictures: string[];
+    left: number;
+    top: number;
+    side: number;
+}) {
+    const [before, after] = await Promise.all(
+        pictures.map(async (base64) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${base64}`;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = side;
+            const context = canvas.getContext('2d')!;
+            context.drawImage(image, -left, -top);
+
+            return context.getImageData(0, 0, side, side).data;
+        }),
+    );
+    let changed = 0;
+
+    for (let i = 0; i < before.length; i += 4) {
+        // Film grain moves a color by 5 at most.
+        if (Math.abs(before[i] - after[i]) > 25) {
+            changed++;
+        }
+    }
+
+    return changed;
+}
+
+/**
+ * Runs in the page: draws pieces of the water from straight above, lit evenly,
+ * so only its foam shows.
+ */
+async function drawWater() {
+    const PIXELS = 128;
+    const three = '/node_modules/three/build/three.module.js';
+    const from = '/resources/js/game';
+    const {
+        AmbientLight,
+        BufferAttribute,
+        Mesh,
+        OrthographicCamera,
+        PlaneGeometry,
+        Scene,
+        WebGLRenderer,
+        WebGLRenderTarget,
+    } = (await import(three)) as typeof import('three');
+    const { Ground: Land } = (await import(
+        `${from}/render/ground.ts`
+    )) as typeof import('../../resources/js/game/render/ground');
+    const { Water } = (await import(
+        `${from}/render/water.ts`
+    )) as typeof import('../../resources/js/game/render/water');
+    const { testValley: valley } = (await import(
+        `${from}/sim/test-valley.ts`
+    )) as typeof import('../../resources/js/game/sim/test-valley');
+
+    const water = new Water(new Land(valley(128)));
+    const renderer = new WebGLRenderer({
+        canvas: document.querySelector('canvas')!,
+    });
+    const target = new WebGLRenderTarget(PIXELS, PIXELS);
+    renderer.setRenderTarget(target);
+
+    /** The red of every pixel, rows from south to north. */
+    const draw = (
+        x: number,
+        z: number,
+        half: number,
+        flow: [number, number],
+        time: number,
+    ) => {
+        const piece = new PlaneGeometry(half * 2, half * 2);
+        piece.rotateX(-Math.PI / 2).translate(x, 0, z);
+        piece.setAttribute(
+            'aFlow',
+            new BufferAttribute(
+                new Float32Array([...flow, ...flow, ...flow, ...flow]),
+                2,
+            ),
+        );
+        piece.setAttribute(
+            'aDepth',
+            new BufferAttribute(new Float32Array([2, 2, 2, 2]), 1),
+        );
+        const scene = new Scene();
+        scene.add(new Mesh(piece, water.material), new AmbientLight('#fff', 5));
+        const eye = new OrthographicCamera(-half, half, half, -half, 1, 100);
+        eye.position.set(x, 50, z);
+        eye.up.set(0, 0, -1);
+        eye.lookAt(x, 0, z);
+        water.time.value = time;
+        renderer.render(scene, eye);
+        const pixels = new Uint8Array(PIXELS * PIXELS * 4);
+        renderer.readRenderTargetPixels(target, 0, 0, PIXELS, PIXELS, pixels);
+
+        return pixels.filter((_, i) => i % 4 === 0);
+    };
+
+    // Half a second later the same foam is 0.7 m further downstream. No wake
+    // reaches this far outside the map.
+    const flows = [0, 2, 4].map((angle) => {
+        const [east, south] = [Math.cos(angle), Math.sin(angle)];
+        const at = (meters: number, time: number) =>
+            draw(
+                -40 + east * meters,
+                -40 + south * meters,
+                8,
+                [east, south],
+                time,
+            );
+        const before = at(0, 1);
+        const difference = (after: Uint8Array) =>
+            after.reduce((sum, red, i) => sum + Math.abs(red - before[i]), 0);
+
+        return {
+            downstream: difference(at(0.7, 1.5)),
+            upstream: difference(at(-0.7, 1.5)),
+        };
+    });
+
+    // Still water has no foam of its own, so all that shows is the wake.
+    const wakes = water.stones.map(({ x, z, angle }) => {
+        const pixels = draw(x, z, 4, [0, 0], 0);
+        const sides = { downstream: 0, upstream: 0 };
+        let count = 0;
+
+        pixels.forEach((red, i) => {
+            const right = (((i % PIXELS) + 0.5) / PIXELS) * 8 - 4;
+            const down = 4 - ((Math.floor(i / PIXELS) + 0.5) / PIXELS) * 8;
+            const along = right * Math.cos(angle) + down * Math.sin(angle);
+            const aside = down * Math.cos(angle) - right * Math.sin(angle);
+
+            // Nearer lies the stone, and further the wake of another one.
+            if (
+                Math.abs(aside) < 1.5 &&
+                Math.abs(along) > 1.6 &&
+                Math.abs(along) < 3
+            ) {
+                sides[along > 0 ? 'downstream' : 'upstream'] += red;
+                count++;
+            }
+        });
+
+        return {
+            downstream: (sides.downstream / count) * 2,
+            upstream: (sides.upstream / count) * 2,
+        };
+    });
+
+    return { flows, wakes };
+}

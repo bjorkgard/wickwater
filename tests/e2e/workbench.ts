@@ -5,14 +5,22 @@ import type { ViteDevServer } from 'vite';
 type Camera = typeof import('../../resources/js/game/render/camera');
 type Look = typeof import('../../resources/js/game/render/look.js');
 type View = typeof import('../../resources/js/game/render/world-view');
+type WaterModule = typeof import('../../resources/js/game/render/water');
 type Client = typeof import('../../resources/js/game/worker/client');
 type MapCamera = InstanceType<Camera['MapCamera']>;
+type WaterOf = InstanceType<WaterModule['Water']>;
 
 /** What tests can reach of a picture that runs outside the game's page. */
 export interface Workbench {
     view: Awaited<ReturnType<View['createWorldView']>>;
     /** What three.js counts as still in graphics memory. */
     memory: { geometries: number; textures: number };
+    /** The camera of the running picture. */
+    camera: MapCamera;
+    /** The water of the running picture. */
+    water: WaterOf;
+    /** Every node that a click picked. */
+    picked: number[];
     /** Runs before every frame, and may put the eye anywhere. */
     fly: ((camera: MapCamera, now: number) => void) | null;
 }
@@ -42,11 +50,10 @@ export function serveModules(): Promise<ViteDevServer> {
     }).then((server) => server.listen());
 }
 
-/** Opens the picture over the whole window, with the engine beside it. */
-export async function openWorkbench(
+/** Opens a page with nothing but a canvas, which can import the modules. */
+export async function openCanvas(
     page: Page,
     server: ViteDevServer,
-    size: 128 | 192 | 256,
 ): Promise<void> {
     const url = `${server.resolvedUrls!.local[0]}workbench`;
     await page.route(url, (route) =>
@@ -56,19 +63,34 @@ export async function openWorkbench(
         }),
     );
     await page.goto(url);
+}
+
+/** Opens the picture over the whole window, with the engine beside it. */
+export async function openWorkbench(
+    page: Page,
+    server: ViteDevServer,
+    size: 128 | 192 | 256,
+): Promise<void> {
+    await openCanvas(page, server);
     await page.evaluate(async (nodes) => {
         const from = '/resources/js/game';
         const { MapCamera } = (await import(
             `${from}/render/camera.ts`
         )) as Camera;
         const { Look } = (await import(`${from}/render/look.js`)) as Look;
+        const { Water } = (await import(
+            `${from}/render/water.ts`
+        )) as WaterModule;
         const { createWorldView } = (await import(
             `${from}/render/world-view.ts`
         )) as View;
         const { openSim } = (await import(
             `${from}/worker/client.ts`
         )) as Client;
-        const bench = { fly: null } as unknown as Workbench;
+        const bench = {
+            fly: null,
+            picked: [] as number[],
+        } as unknown as Workbench;
         window.workbench = bench;
 
         const cameras = MapCamera.prototype as {
@@ -76,8 +98,21 @@ export async function openWorkbench(
         };
         const update = cameras.update;
         cameras.update = function () {
+            bench.camera = this;
             bench.fly?.(this, performance.now());
             update.call(this);
+        };
+        const waters = Water.prototype as {
+            stoneMesh: (
+                this: WaterOf,
+                ...files: Parameters<WaterOf['stoneMesh']>
+            ) => ReturnType<WaterOf['stoneMesh']>;
+        };
+        const stoneMesh = waters.stoneMesh;
+        waters.stoneMesh = function (...files) {
+            bench.water = this;
+
+            return stoneMesh.apply(this, files);
         };
         const looks = Look.prototype as unknown as {
             renderer: { info: { memory: Workbench['memory'] } };
@@ -100,7 +135,7 @@ export async function openWorkbench(
                                 .matches,
                             onProgress: () => {},
                             onLost: () => {},
-                            onPick: () => {},
+                            onPick: (node) => bench.picked.push(node),
                         },
                     ).then((view) => {
                         bench.view = view;
