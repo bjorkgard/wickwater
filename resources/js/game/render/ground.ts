@@ -412,7 +412,7 @@ function bumps(x: number, z: number): number {
     );
 }
 
-function clamp(value: number, lowest: number, highest: number): number {
+export function clamp(value: number, lowest: number, highest: number): number {
     return Math.min(highest, Math.max(lowest, value));
 }
 

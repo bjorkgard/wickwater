@@ -21,7 +21,7 @@ import type { Wind } from '../sim/engine';
 import { RESOURCE, TERRAIN } from '../sim/map';
 import type { MapSize } from '../sim/map';
 import { createRng, nextRandom } from '../sim/random';
-import { noise, smoothstep, SPACING } from './ground';
+import { clamp, noise, smoothstep, SPACING } from './ground';
 import type { Ground } from './ground';
 import { surface } from './look.js';
 import type { Files } from './look.js';
@@ -133,9 +133,15 @@ export function plantsIn(
         const random = randomFrom(node);
         const around = (share: number) => 1 + (random() - 0.5) * 2 * share;
         const middle = ground.position(node);
+        // Never outside the map, where the land is drawn too coarsely to stand
+        // on. Every other row ends half a node distance further in.
         const near = (reach: number) => ({
-            x: middle.x + (random() - 0.5) * reach,
-            z: middle.z + (random() - 0.5) * reach,
+            x: clamp(
+                middle.x + (random() - 0.5) * reach,
+                SPACING / 2,
+                ground.width - SPACING / 2,
+            ),
+            z: clamp(middle.z + (random() - 0.5) * reach, 0, ground.depth),
         });
         const plant = (
             { x, z }: { x: number; z: number },

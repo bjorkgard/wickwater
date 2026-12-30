@@ -1,4 +1,11 @@
-import { Mesh, MeshStandardMaterial, Raycaster, Vector3 } from 'three';
+import {
+    Box3,
+    MeshStandardMaterial,
+    Raycaster,
+    Triangle,
+    Vector3,
+} from 'three';
+import type { Mesh } from 'three';
 import { beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { MAP_SIZES, RESOURCE, TERRAIN } from '../sim/map';
 import type { MapSize } from '../sim/map';
@@ -49,6 +56,56 @@ function allPlants(
     }
 
     return all;
+}
+
+/** Tells how high the drawn triangles are at a point on the map. */
+function heightOf(meshes: Mesh[]): (x: number, z: number) => number {
+    const CELL = 4;
+    const cells = new Map<string, Triangle[]>();
+
+    for (const { geometry } of meshes) {
+        const { position } = geometry.attributes;
+        const index = geometry.index!;
+
+        for (let i = 0; i < index.count; i += 3) {
+            const [a, b, c] = [0, 1, 2].map((k) =>
+                new Vector3().fromBufferAttribute(position, index.getX(i + k)),
+            );
+            const triangle = new Triangle(a, b, c);
+            const { min, max } = new Box3().setFromPoints([a, b, c]);
+
+            // The large ones far outside the map cannot be under a plant.
+            if (max.x - min.x > 50 || max.z - min.z > 50) {
+                continue;
+            }
+
+            for (let x = Math.floor(min.x / CELL); x <= max.x / CELL; x++) {
+                for (let z = Math.floor(min.z / CELL); z <= max.z / CELL; z++) {
+                    const key = `${x} ${z}`;
+                    cells.set(key, cells.get(key) ?? []);
+                    cells.get(key)!.push(triangle);
+                }
+            }
+        }
+    }
+
+    return (x, z) => {
+        const key = `${Math.floor(x / CELL)} ${Math.floor(z / CELL)}`;
+
+        for (const { a, b, c } of cells.get(key) ?? []) {
+            const area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+            const toB =
+                ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / area;
+            const toC =
+                ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / area;
+
+            if (toB >= -1e-6 && toC >= -1e-6 && toB + toC <= 1 + 1e-6) {
+                return a.y + (b.y - a.y) * toB + (c.y - a.y) * toC;
+            }
+        }
+
+        return NaN;
+    };
 }
 
 describe.each(MAP_SIZES)('plants at size %i', (size) => {
@@ -126,9 +183,18 @@ describe.each(MAP_SIZES)('plants at size %i', (size) => {
         expect(near.length).toBeGreaterThan(100);
         expect(drowned).toEqual([]);
 
-        for (const { x, y, z } of Object.values(plants).flat()) {
-            expect(Math.abs(y - ground.height(x, z))).toBeLessThan(0.8);
-        }
+        const drawn = heightOf(
+            meshes.filter((mesh) => mesh.material !== water.material),
+        );
+        const wrong = (Object.keys(plants) as Kind[]).flatMap((kind) =>
+            plants[kind].filter(({ x, y, z, size: [, , width] }) => {
+                // Meters that its base goes into the land.
+                const sunk = kind === 'boulder' ? width * 0.25 : 0.1;
+
+                return !(Math.abs(y + sunk - drawn(x, z)) < 0.05);
+            }),
+        );
+        expect(wrong).toEqual([]);
     });
 });
 
