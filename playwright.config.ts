@@ -12,7 +12,12 @@ export default defineConfig({
         {
             name: 'visible',
             testMatch: '**/*.perf.ts',
-            use: { ...devices['Desktop Chrome'], headless: false },
+            use: {
+                ...devices['Desktop Chrome'],
+                // A window that fills the screen keeps the screen's own.
+                deviceScaleFactor: undefined,
+                headless: false,
+            },
         },
     ],
     webServer: {

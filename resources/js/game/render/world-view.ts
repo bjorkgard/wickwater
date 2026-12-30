@@ -5,6 +5,8 @@ import { MapCamera } from './camera';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
 import { Picking } from './picking';
+import { createPlants } from './plants';
+import { Quality } from './quality';
 import { createTerrain, partsOf } from './terrain';
 import { Water } from './water';
 
@@ -13,6 +15,9 @@ import { Water } from './water';
  * meters. A smooth change would make their edges crawl.
  */
 const SHADOW_STEP = 40;
+
+/** Milliseconds after opening in which slow frames do not lower quality. */
+const SETTLE = 4000;
 
 /** Milliseconds of building before the page gets a turn. */
 const WORK_SLICE = 8;
@@ -58,7 +63,8 @@ export async function createWorldView(
     let hasFailed = false;
     const onPart = () => {
         if (!hasFailed) {
-            onProgress(++done, files.all.length + partsOf(map.size));
+            // All plants together count as one part.
+            onProgress(++done, files.all.length + partsOf(map.size) + 1);
         }
     };
     const files = new Files(onPart);
@@ -81,9 +87,10 @@ export async function createWorldView(
     let renderer: WebGLRenderer;
     let sun;
     let terrain;
+    let plants;
 
     try {
-        [sun, terrain] = await Promise.all([
+        [sun, terrain, plants] = await Promise.all([
             sky(files, scene, 'kloofendal_48d_partly_cloudy_puresky', {
                 to: 1.15,
                 sunPower: 4.2,
@@ -92,6 +99,11 @@ export async function createWorldView(
                 map: 4096,
             }),
             createTerrain(ground, files, rest, onPart, water),
+            createPlants(ground, water, files, calm, rest).then((built) => {
+                onPart();
+
+                return built;
+            }),
             files.ready(),
         ]);
         renderer = new WebGLRenderer({
@@ -106,7 +118,7 @@ export async function createWorldView(
         throw error;
     }
 
-    scene.add(...terrain, stones);
+    scene.add(...terrain, stones, ...plants.meshes);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     renderer.info.autoReset = false;
 
@@ -171,6 +183,13 @@ export async function createWorldView(
         await rest();
     }
 
+    const quality = new Quality([
+        () => renderer.setPixelRatio(1),
+        () => (look.o.steps = 6),
+        () => plants.thin(),
+        () => renderer.setPixelRatio(0.8),
+    ]);
+    const settled = performance.now() + SETTLE;
     const stats = { fps: 0, step: 0, frames: 0, drawCalls: 0, triangles: 0 };
     let counted = 0;
     let countedSince = performance.now();
@@ -183,6 +202,7 @@ export async function createWorldView(
         }
 
         move();
+        plants.update(camera.position, now);
         picking.update();
         look.render();
         stats.frames++;
@@ -190,9 +210,15 @@ export async function createWorldView(
         stats.triangles = renderer.info.render.triangles;
 
         if (++counted === 60) {
-            stats.fps = Math.round(60000 / (now - countedSince));
+            const fps = 60000 / (now - countedSince);
+            stats.fps = Math.round(fps);
             counted = 0;
             countedSince = now;
+
+            if (now > settled && document.visibilityState === 'visible') {
+                quality.measure(fps);
+                stats.step = quality.step;
+            }
         }
     });
 
@@ -205,8 +231,7 @@ export async function createWorldView(
     canvas.addEventListener('webglcontextlost', lose);
 
     return {
-        // Nothing bends in the wind until there are plants (0.2.8).
-        setWind: () => {},
+        setWind: (wind) => plants.setWind(wind),
         setMark: (node) => picking.setMark(node),
         stats,
         dispose: () => {
@@ -221,6 +246,7 @@ export async function createWorldView(
                 mesh.material.dispose();
             }
 
+            plants.dispose();
             stones.geometry.dispose();
             stones.material.dispose();
             stones.dispose();

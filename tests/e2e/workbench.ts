@@ -1,0 +1,116 @@
+import type { Page } from '@playwright/test';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
+
+type Camera = typeof import('../../resources/js/game/render/camera');
+type Look = typeof import('../../resources/js/game/render/look.js');
+type View = typeof import('../../resources/js/game/render/world-view');
+type Client = typeof import('../../resources/js/game/worker/client');
+type MapCamera = InstanceType<Camera['MapCamera']>;
+
+/** What tests can reach of a picture that runs outside the game's page. */
+export interface Workbench {
+    view: Awaited<ReturnType<View['createWorldView']>>;
+    /** What three.js counts as still in graphics memory. */
+    memory: { geometries: number; textures: number };
+    /** Runs before every frame, and may put the eye anywhere. */
+    fly: ((camera: MapCamera, now: number) => void) | null;
+}
+
+declare global {
+    interface Window {
+        workbench: Workbench;
+    }
+}
+
+/**
+ * Serves the game's own modules, without the page around them, so a test can
+ * reach the camera and the counters while the page keeps no door for tests.
+ */
+export function serveModules(): Promise<ViteDevServer> {
+    const root = `${import.meta.dirname}/../..`;
+
+    // The project's own settings would tell Laravel that `npm run dev` runs.
+    return createServer({
+        configFile: false,
+        root,
+        cacheDir: `${root}/node_modules/.vite-workbench`,
+        logLevel: 'error',
+        optimizeDeps: { noDiscovery: true },
+        resolve: { alias: { '@': `${root}/resources/js` } },
+        server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+    }).then((server) => server.listen());
+}
+
+/** Opens the picture over the whole window, with the engine beside it. */
+export async function openWorkbench(
+    page: Page,
+    server: ViteDevServer,
+    size: 128 | 192 | 256,
+): Promise<void> {
+    const url = `${server.resolvedUrls!.local[0]}workbench`;
+    await page.route(url, (route) =>
+        route.fulfill({
+            contentType: 'text/html',
+            body: '<!doctype html><body style="margin: 0"><div style="position: fixed; inset: 0"><canvas style="width: 100%; height: 100%"></canvas></div>',
+        }),
+    );
+    await page.goto(url);
+    await page.evaluate(async (nodes) => {
+        const from = '/resources/js/game';
+        const { MapCamera } = (await import(
+            `${from}/render/camera.ts`
+        )) as Camera;
+        const { Look } = (await import(`${from}/render/look.js`)) as Look;
+        const { createWorldView } = (await import(
+            `${from}/render/world-view.ts`
+        )) as View;
+        const { openSim } = (await import(
+            `${from}/worker/client.ts`
+        )) as Client;
+        const bench = { fly: null } as unknown as Workbench;
+        window.workbench = bench;
+
+        const cameras = MapCamera.prototype as {
+            update: (this: MapCamera) => void;
+        };
+        const update = cameras.update;
+        cameras.update = function () {
+            bench.fly?.(this, performance.now());
+            update.call(this);
+        };
+        const looks = Look.prototype as unknown as {
+            renderer: { info: { memory: Workbench['memory'] } };
+            render: (this: typeof looks) => void;
+        };
+        const render = looks.render;
+        looks.render = function () {
+            bench.memory = this.renderer.info.memory;
+            render.call(this);
+        };
+
+        await new Promise<void>((resolve, reject) => {
+            const sim = openSim((reply) => {
+                if (reply.type === 'ready') {
+                    createWorldView(
+                        document.querySelector('canvas')!,
+                        reply.map,
+                        {
+                            calm: matchMedia('(prefers-reduced-motion: reduce)')
+                                .matches,
+                            onProgress: () => {},
+                            onLost: () => {},
+                            onPick: () => {},
+                        },
+                    ).then((view) => {
+                        bench.view = view;
+                        resolve();
+                    }, reject);
+                } else if (reply.type === 'snapshot') {
+                    bench.view?.setWind(reply.wind);
+                }
+            });
+            sim.send({ type: 'start', seed: 1, size: nodes });
+        });
+    }, size);
+}

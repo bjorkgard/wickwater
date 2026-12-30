@@ -6,6 +6,7 @@ import {
     pickedNode,
     spot,
 } from './valley';
+import { openWorkbench, serveModules } from './workbench';
 
 // Draws without a graphics card, as in CI, so the window is small. With reduced
 // motion the camera stops at once, because every frame is slow.
@@ -167,4 +168,30 @@ test('the visitor sees the progress, and is told when the picture is lost', asyn
     await expect(
         page.getByText('The picture was lost. Reload to bring it back.'),
     ).toBeVisible();
+});
+
+test('leaving the valley frees all graphics memory', async ({ page }) => {
+    const server = await serveModules();
+
+    try {
+        await openWorkbench(page, server, 128);
+        const [before, after] = await page.evaluate(async () => {
+            const bench = window.workbench;
+
+            while (bench.view.stats.frames < 3) {
+                await new Promise(requestAnimationFrame);
+            }
+
+            const drawn = { ...bench.memory };
+            bench.view.dispose();
+
+            return [drawn, { ...bench.memory }];
+        });
+
+        expect(before.geometries).toBeGreaterThan(0);
+        expect(before.textures).toBeGreaterThan(0);
+        expect(after).toEqual({ geometries: 0, textures: 0 });
+    } finally {
+        await server.close();
+    }
 });

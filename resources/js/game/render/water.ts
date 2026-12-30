@@ -77,28 +77,37 @@ export class Water {
     }
 
     /**
+     * Meters above the sea of the drawn water at a place where the land is `y`
+     * high. On dry land that is somewhere below it.
+     */
+    surface(x: number, y: number, z: number): number {
+        if (this.isOpenSea(x, z)) {
+            return -DROP;
+        }
+
+        const { ground, wet, level } = this;
+        const surface = ground.mix(x, z, (node) => level[node]) - DROP;
+
+        // Between dry nodes the land may dip, but no water gets there.
+        return this.isOnMap(x, z) &&
+            ground.mix(x, z, (node) => wet[node]) < 1e-3
+            ? Math.min(surface, y - HIDDEN)
+            : surface;
+    }
+
+    /**
      * The water over a piece of land, given the corners and triangles of that
      * piece. Both bend at the same places, so they meet in one clean line, and
      * a triangle that lies wholly below the land is left out.
      */
     over(land: ArrayLike<number>, triangles: ArrayLike<number>) {
-        const { ground, wet, level, east, south } = this;
+        const { ground, east, south } = this;
         const corners = land.length / 3;
         const surface = new Float32Array(corners);
 
         for (let i = 0; i < corners; i++) {
             const [x, y, z] = [land[i * 3], land[i * 3 + 1], land[i * 3 + 2]];
-            surface[i] = this.isOpenSea(x, z)
-                ? -DROP
-                : ground.mix(x, z, (node) => level[node]) - DROP;
-
-            // Between dry nodes the land may dip, but no water gets there.
-            if (
-                this.isOnMap(x, z) &&
-                ground.mix(x, z, (node) => wet[node]) < 1e-3
-            ) {
-                surface[i] = Math.min(surface[i], y - HIDDEN);
-            }
+            surface[i] = this.surface(x, y, z);
         }
 
         const places: number[] = [];
@@ -155,24 +164,7 @@ export class Water {
 
     /** The stones that part the river, as one mesh. */
     stoneMesh(files: Files) {
-        const shape = new IcosahedronGeometry(1, 3);
-        const { position } = shape.attributes;
-
-        for (let i = 0; i < position.count; i++) {
-            const [x, y, z] = [
-                position.getX(i),
-                position.getY(i),
-                position.getZ(i),
-            ];
-            position.setXYZ(
-                i,
-                x + (noise(y * 0.9 + z, x * 0.7 + 3) - 0.5) * 0.84,
-                y + (noise(x * 0.6, z * 0.6 + 9) - 0.5) * 0.84,
-                z + (noise(x * 0.8 + y, 5 + z * 0.3) - 0.5) * 0.84,
-            );
-        }
-
-        shape.computeVertexNormals();
+        const shape = worn(new IcosahedronGeometry(1, 3), 0.42);
         const mesh = new InstancedMesh(
             shape,
             surface(files, 'rock_face_03', { metres: 3, tint: '#8f9396' }),
@@ -385,6 +377,29 @@ export class Water {
 
         return material;
     }
+}
+
+/** Moves every corner up to `amount` meters, so nothing looks machine made. */
+export function worn(shape: BufferGeometry, amount: number): BufferGeometry {
+    const { position } = shape.attributes;
+
+    for (let i = 0; i < position.count; i++) {
+        const [x, y, z] = [
+            position.getX(i),
+            position.getY(i),
+            position.getZ(i),
+        ];
+        position.setXYZ(
+            i,
+            x + (noise(y * 0.9 + z, x * 0.7 + 3) - 0.5) * amount * 2,
+            y + (noise(x * 0.6, z * 0.6 + 9) - 0.5) * amount * 2,
+            z + (noise(x * 0.8 + y, 5 + z * 0.3) - 0.5) * amount * 2,
+        );
+    }
+
+    shape.computeVertexNormals();
+
+    return shape;
 }
 
 /** Meters from a stone to where its wake is gone. The shader has it too. */
