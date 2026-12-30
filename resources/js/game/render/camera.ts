@@ -91,6 +91,14 @@ export class MapCamera {
         eye.updateMatrixWorld();
     }
 
+    /** Moves over the map until this node is in the middle of the picture. */
+    lookAt(node: number): void {
+        const { x, y, z } = this.ground.position(node);
+        const way = new Vector3(x, y, z).sub(this.target);
+        this.target.add(way);
+        this.eye.position.add(way);
+    }
+
     dispose(): void {
         window.removeEventListener('keydown', this.leaveToBrowser);
         this.controls.dispose();

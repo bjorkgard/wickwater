@@ -6,10 +6,12 @@ import {
 } from 'three';
 import type { Mesh } from 'three';
 import { beforeAll, describe, expect, it, vi } from 'vite-plus/test';
+import { noFlags } from '../sim/roads';
 import { testValley } from '../sim/test-valley';
 import { DROP, Ground } from './ground';
 import type { Files } from './look.js';
 import { Marker, Picking, pickNode, squaresOn, visibleHeight } from './picking';
+import { FlagMeshes } from './roads';
 import { createTerrain, squaresOf } from './terrain';
 
 // Node cannot load pictures, and the shape of the land does not need them.
@@ -23,6 +25,7 @@ const map = testValley(size);
 const ground = new Ground(map);
 const nodes = Array.from({ length: size * size }, (_, node) => node);
 let squares: Mesh[];
+const noFlagMeshes = new FlagMeshes(ground, {} as Files);
 
 beforeAll(async () => {
     const terrain = await createTerrain(
@@ -120,6 +123,7 @@ function pickAll(wanted: number[], distance: number, turn: number) {
             eye,
             squares,
             ground,
+            noFlagMeshes,
         );
 
         if (picked !== node) {
@@ -187,12 +191,12 @@ describe('picking', () => {
     });
 
     const eye = new PerspectiveCamera(34, 1, 1, 9000);
-    const look = (from: Vector3, to: Vector3) => {
+    const look = (from: Vector3, to: Vector3, flags = noFlagMeshes) => {
         eye.position.copy(from);
         eye.lookAt(to);
         eye.updateMatrixWorld();
 
-        return pickNode(new Vector2(), eye, squares, ground);
+        return pickNode(new Vector2(), eye, squares, ground, flags);
     };
 
     it('takes the water that is seen, not the bed behind it', () => {
@@ -202,6 +206,48 @@ describe('picking', () => {
         expect(
             look(new Vector3(x, level + 7, z + 20), new Vector3(x, level, z)),
         ).toBe(deepest);
+    });
+
+    it('takes the flag that is seen, not the land behind it', () => {
+        const node = 6169;
+        const { x, y, z } = ground.position(node);
+        const flags = new FlagMeshes(ground, {} as Files);
+        flags.show(noFlags(size).with(node, 0));
+        const from = new Vector3(x + 6, y + 12, z + 40);
+
+        for (const [what, to] of [
+            ['the foot', new Vector3(x, y + 0.1, z)],
+            ['the top of the pole', new Vector3(x, y + 2.3, z)],
+            ['the cloth', new Vector3(x + 0.6, y + 2, z)],
+            ['its far corner', new Vector3(x + 1, y + 1.7, z)],
+        ] as const) {
+            expect(look(from, to, flags), what).toBe(node);
+        }
+
+        // Without the flag, the same clicks reach the land far behind it.
+        const cloth = new Vector3(x + 0.6, y + 2, z);
+        expect(look(from, cloth)).not.toBe(node);
+        // Beside and above the flag nothing is in the way.
+        expect(look(from, new Vector3(x - 0.6, y + 2, z), flags)).not.toBe(
+            node,
+        );
+        expect(look(from, new Vector3(x + 0.6, y + 2.6, z), flags)).not.toBe(
+            node,
+        );
+
+        // From below the ground, the land comes first.
+        const hill = steepest[500];
+        const top = ground.position(hill);
+        flags.show(noFlags(size).with(hill, 0));
+        const { east, south } = ground.slope(top.x, top.z);
+        const uphill = new Vector3(east, 0, south).setLength(60);
+        const behind = new Vector3(top.x, top.y + 1, top.z).add(uphill);
+        behind.y = ground.height(behind.x, behind.z) + 1;
+        const seen = look(behind, new Vector3(top.x, top.y + 1, top.z), flags);
+        expect(seen).toBe(hill);
+        expect(
+            look(behind, new Vector3(top.x, top.y - 6, top.z), flags),
+        ).not.toBe(hill);
     });
 
     it('finds nothing in the sky or on land outside the map', () => {
@@ -295,12 +341,19 @@ describe('the pointer', () => {
         eye.lookAt(x, y, z);
         eye.updateMatrixWorld();
         const picked: number[] = [];
+        const pickedBy: string[] = [];
+        const hovered: number[] = [];
         const picking = new Picking({
             canvas: canvas as unknown as HTMLCanvasElement,
             eye,
             ground,
             terrain: squares,
-            onPick: (node) => picked.push(node),
+            flags: noFlagMeshes,
+            onPick: (node, by) => {
+                picked.push(node);
+                pickedBy.push(by);
+            },
+            onHover: (node) => hovered.push(node),
         });
         const send = (type: string, x = 0, more: object = {}) =>
             canvas.dispatchEvent(
@@ -315,7 +368,7 @@ describe('the pointer', () => {
             );
         const [hover, mark] = picking.markers;
 
-        return { picking, picked, send, hover, mark };
+        return { picking, picked, pickedBy, hovered, eye, send, hover, mark };
     };
 
     it('clicks when the press moves under 5 pixels', () => {
@@ -369,6 +422,48 @@ describe('the pointer', () => {
         send('pointerleave');
         picking.update();
         expect(hover.visible).toBe(false);
+    });
+
+    it('tells whether a mouse, a finger or a key picked', () => {
+        const { picking, pickedBy, send } = open();
+
+        for (const pointerType of ['mouse', 'pen', 'touch']) {
+            send('pointerdown', 0, { pointerType });
+            send('pointerup', 0, { pointerType });
+            picking.update();
+        }
+
+        send('keydown', 0, { key: 'Enter' });
+        picking.update();
+        expect(pickedBy).toEqual(['mouse', 'mouse', 'touch', 'key']);
+    });
+
+    it('tells each node it comes to once, and nothing when only the camera moves', () => {
+        const { picking, hovered, eye, send } = open();
+        send('pointermove', 0);
+        picking.update();
+        send('pointermove', 1);
+        picking.update();
+        expect(hovered).toHaveLength(1);
+
+        eye.position.x += 20;
+        eye.updateMatrixWorld();
+        picking.update();
+        send('pointerleave');
+        picking.update();
+        expect(hovered).toHaveLength(1);
+
+        send('pointermove', 100);
+        picking.update();
+        expect(hovered).toHaveLength(2);
+        expect(hovered[1]).not.toBe(hovered[0]);
+
+        // Whoever comes back asks again, also without a frame in between.
+        send('pointerleave');
+        send('pointermove', 100);
+        picking.update();
+        expect(hovered).toHaveLength(3);
+        expect(hovered[2]).toBe(hovered[1]);
     });
 
     it('marks what the engine says, not what was clicked', () => {

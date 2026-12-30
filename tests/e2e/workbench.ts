@@ -169,6 +169,8 @@ export async function openWorkbench(
                                 onProgress: () => {},
                                 onLost: () => {},
                                 onPick: (node) => bench.picked.push(node),
+                                onHover: () => {},
+                                onTurn: () => {},
                             },
                         ).then((view) => {
                             bench.view = view;

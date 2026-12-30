@@ -30,6 +30,19 @@ describe.each(MAP_SIZES)('the camera at size %i', (size) => {
         expect(eye.position.distanceTo(target)).toBeLessThan(80);
     });
 
+    it('goes to a node, and keeps its distance and its turn', () => {
+        const view = new MapCamera(ground, true);
+        const { eye, target } = view;
+        const before = eye.position.clone().sub(target);
+        const node = (size / 2) * size + size / 4;
+        view.lookAt(node);
+        settle(view);
+
+        expect(ground.nearestNode(target.x, target.z)).toBe(node);
+        const after = eye.position.clone().sub(target);
+        expect(after.distanceTo(before)).toBeLessThan(5);
+    });
+
     it('keeps every limit wherever it is sent', () => {
         const wrong: string[] = [];
 

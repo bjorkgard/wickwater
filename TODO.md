@@ -110,7 +110,7 @@ Current version: **0.2.0**
       Done when: the sample map is identical after saving and loading, and every new kind of ground can be told apart at a glance.
 - [x] **0.3.3** Place and remove flags, the stops where roads meet.
       Done when: tests cover every placement rule.
-- [ ] **0.3.4** Build roads between flags with a live preview, slope limits and clear refusal reasons.
+- [x] **0.3.4** Build roads between flags with a live preview, slope limits and clear refusal reasons.
       Done when: valid roads can be built and invalid ones explain why not.
 - [ ] **0.3.5** Add the headquarters with starting goods, settlers, donkeys and soldiers.
       Done when: a new game starts with a working headquarters, and its starting stock is written in `docs/game-design.md`.

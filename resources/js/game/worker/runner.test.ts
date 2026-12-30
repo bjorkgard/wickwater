@@ -193,6 +193,28 @@ describe('snapshots', () => {
         expect(sent('snapshot')).toHaveLength(16);
     });
 
+    it('holds the roads at first, and then only when they have changed', () => {
+        const at = { player: 1, node: 6169 };
+        start();
+        letPass(500);
+        runner.receive({
+            type: 'command',
+            command: { ...at, type: 'flag', seq: 0 },
+        });
+        letPass(500);
+        runner.receive({
+            type: 'command',
+            command: { ...at, type: 'road', steps: [1, 1, 1], seq: 1 },
+        });
+        letPass(500);
+
+        const withRoads = sent('snapshot').filter(({ roads }) => roads);
+        expect(withRoads.map(({ roads }) => roads![6170])).toEqual([0, 0b1001]);
+        expect(withRoads.map((snapshot) => snapshot.tick)).toEqual([0, 11]);
+        // The flag at its end comes with it.
+        expect(withRoads[1].flags![6172]).toBe(1);
+    });
+
     it('holds the flags again after a new start', () => {
         start(true);
         letPass(100);

@@ -17,10 +17,12 @@ const SHOTS = [
 ];
 // query: what follows /world. far: from high up and far away, looking north.
 // flag: close to a flag placed in the middle.
+// road: a built road between two flags, and a planned one that goes on from there.
 const GAME_SHOTS = [
     { file: 'game-valley', query: '' },
     { file: 'game-grounds', query: '?map=grounds', far: true },
     { file: 'game-flag', query: '', flag: true },
+    { file: 'game-road', query: '', road: true },
 ];
 const ALL = [...SHOTS, ...GAME_SHOTS].map((shot) => shot.file);
 
@@ -149,7 +151,13 @@ try {
         );
     }
 
-    for (const { file, query, far = false, flag = false } of gameShots) {
+    for (const {
+        file,
+        query,
+        far = false,
+        flag = false,
+        road = false,
+    } of gameShots) {
         await page.goto(GAME + query);
         await page.locator('canvas').waitFor({ timeout: 120_000 });
         await page
@@ -199,6 +207,43 @@ try {
                 await page.waitForTimeout(100);
             }
 
+            await page.mouse.move(800, 895);
+        }
+
+        if (road) {
+            // Every wait lets the camera stop, so the clicks hit the same places.
+            const press = async (name) => {
+                await page.getByRole('button', { name, exact: true }).click();
+                await page.waitForTimeout(700);
+            };
+            await page.locator('canvas').focus();
+
+            for (const [key, times] of [
+                ['ArrowLeft', 12],
+                ['ArrowDown', 3],
+            ]) {
+                for (let i = 0; i < times; i++) {
+                    await page.keyboard.press(key);
+                }
+
+                await page.waitForTimeout(700);
+            }
+
+            await page.mouse.move(800, 450);
+
+            for (let turn = 0; turn < 3; turn++) {
+                await page.mouse.wheel(0, -400);
+                await page.waitForTimeout(100);
+            }
+
+            await page.waitForTimeout(700);
+            await page.mouse.click(820, 560);
+            await press('Place flag');
+            await press('Build road');
+            await page.mouse.click(380, 520);
+            await press('Build road');
+            await page.mouse.move(1150, 540);
+            await page.getByText(/^Road of \d+ steps$/).waitFor();
             await page.mouse.move(800, 895);
         }
 

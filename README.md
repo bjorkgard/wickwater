@@ -61,8 +61,10 @@ _An old beacon, lit. Reaching one and lighting it is the goal of most chapters. 
   and rotate the camera, and click to mark a spot. Add `?size=large` or `?size=huge` for a larger map.
 - Nine kinds of ground, shown on a sample map at `/world?map=grounds`: grass, marsh, rock, shore, snow,
   mountain, desert, wasteland and lava.
-- Flags, the stops where roads will meet. Pick a spot in the valley, by mouse or keyboard, and place or
+- Flags, the stops where roads meet. Pick a spot in the valley, by mouse or keyboard, and place or
   remove one. The page says why when a flag cannot stand there.
+- Roads between flags. A row of dots shows the quickest road before you build it. Roads cannot climb
+  steep slopes or cross water, and the page says what is in the way. Works by mouse, touch and keyboard.
 - The simulation engine behind it, which runs in a Web Worker and gives the same result every time
   for the same seed and commands.
 - Accounts from the Laravel React starter kit: registration, login, email verification, password
@@ -80,6 +82,10 @@ _All nine kinds of ground on the sample map._
 
 _A flag by the river. The ring marks the picked spot._
 
+![A dark dirt road between two blue flags near the river, and a row of white dots that ends in a white ring](docs/images/game-road.jpg)
+
+_A finished road between two flags, and the preview of the next one._
+
 The start page and dashboard are still the default starter pages.
 
 ## Roadmap
@@ -89,7 +95,7 @@ A box is ticked when every task in that milestone is done. The single tasks are 
 
 - [x] **0.1.0 Foundation** (7 of 7): project, accounts, realtime, checks, name and art direction.
 - [x] **0.2.0 A world on screen** (8 of 8): the simulation engine, terrain, river and camera.
-- [ ] **0.3.0 Roads and carriers** (3 of 10): art direction, flags, roads, goods on the move and a first online test.
+- [ ] **0.3.0 Roads and carriers** (4 of 10): art direction, flags, roads, goods on the move and a first online test.
 - [ ] **0.4.0 A working economy** (0 of 17): buildings, production chains, tools, boats and the in-game windows.
 - [ ] **0.5.0 Borders and conflict** (0 of 10): military buildings, soldiers, attacks, catapults and winning.
 - [ ] **0.6.0 First polished slice** (0 of 11): the first Roman chapter, saved progress and the themed pages.

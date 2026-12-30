@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { createGame, enqueue, hash, step } from './engine';
 import type { Command, CommandRefused, Game } from './engine';
 import { REPLAY, REPLAY_HASH } from './replay';
+import { LONGEST_ROAD, roadsAt } from './roads';
 import { testValley } from './test-valley';
 
 // No rule changes the map yet, so the games can share one. A flag may stand on
@@ -43,6 +44,23 @@ describe('10,000 ticks', () => {
         expect(ticks).toBe(10_000);
         expect(hash(play(seed, commands, ticks))).toBe(REPLAY_HASH);
         expect(hash(play(seed, commands, ticks))).toBe(REPLAY_HASH);
+    });
+
+    it('leave the roads that the replay means to build', () => {
+        const events: CommandRefused[] = [];
+        const game = play(seed, commands, ticks, events);
+
+        expect(events).toEqual([
+            { player: 1, seq: 2, reason: 'flag is too close' },
+        ]);
+        expect([6171, 6169, 8240].map((node) => roadsAt(game, node))).toEqual([
+            [
+                [1, 1],
+                [5, 4, 3],
+            ],
+            [[6, 1, 2]],
+            [[6, 5]],
+        ]);
     });
 
     it('give another hash for another seed', () => {
@@ -277,6 +295,194 @@ describe('flags', () => {
     });
 });
 
+describe('roads', () => {
+    const flag = (change: Partial<Command> = {}) =>
+        mark({ type: 'flag', node: 6169, ...change });
+    const road = (change: Partial<Command> = {}) =>
+        mark({ type: 'road', node: 6169, steps: [1, 1, 1], seq: 1, ...change });
+    const owners = ({ flags }: Game) =>
+        [...flags.entries()].filter(([, owner]) => owner !== -1);
+    const isEmpty = ({ roads }: Game) => !roads.some(Boolean);
+
+    it('are built with a flag at their end, and removed without it', () => {
+        const events: CommandRefused[] = [];
+        const commands = [
+            flag(),
+            road(),
+            mark({ type: 'unroad', node: 6171, tick: 4 }),
+        ];
+        const built = play(1, commands, 4, events);
+        expect(roadsAt(built, 6169)).toEqual([[1, 1, 1]]);
+        expect(owners(built)).toEqual([
+            [6169, 0],
+            [6172, 0],
+        ]);
+
+        const removed = play(1, commands, 5, events);
+        expect(isEmpty(removed)).toBe(true);
+        expect(owners(removed)).toEqual(owners(built));
+        expect(events).toEqual([]);
+    });
+
+    it('that the rules refuse change nothing', () => {
+        const events: CommandRefused[] = [];
+        const game = play(
+            1,
+            [
+                flag(),
+                road({ steps: [1] }),
+                road({ player: 1 }),
+                mark({ type: 'unroad', node: 6170, seq: 2 }),
+            ],
+            10,
+            events,
+        );
+
+        expect(events).toEqual([
+            { player: 0, seq: 1, reason: 'road is too short' },
+            { player: 0, seq: 2, reason: 'road is not here' },
+            { player: 1, seq: 1, reason: 'flag is not yours' },
+        ]);
+        expect(hash(game)).toBe(hash(play(1, [flag()], 10)));
+    });
+
+    it('end with their flag', () => {
+        const events: CommandRefused[] = [];
+        const unflag = mark({ type: 'unflag', node: 6172, tick: 4 });
+        const game = play(1, [flag(), road(), unflag], 10, events);
+
+        expect(isEmpty(game)).toBe(true);
+        expect(owners(game)).toEqual([[6169, 0]]);
+        expect(events).toEqual([]);
+    });
+
+    it('are split by a flag, and only for their owner', () => {
+        const events: CommandRefused[] = [];
+        // From 6169 straight to the east there is room for four steps.
+        const longer = road({ steps: [1, 1, 1, 1] });
+        const split = (player: number) =>
+            flag({ player, node: 6171, tick: 5, seq: 0 });
+        const game = play(1, [flag(), longer, split(1)], 6, events);
+        expect(roadsAt(game, 6169)).toEqual([[1, 1, 1, 1]]);
+        expect(events).toEqual([
+            { player: 1, seq: 0, reason: 'road is not yours' },
+        ]);
+
+        const mine = play(1, [flag(), longer, split(0)], 6, events);
+        expect(roadsAt(mine, 6171)).toEqual([
+            [1, 1],
+            [4, 4],
+        ]);
+        expect(events).toHaveLength(1);
+    });
+
+    it('of two players for one place go to the first, in any order', () => {
+        // Both want 6171: player 0 to end there, player 1 to go through.
+        const commands = [
+            flag(),
+            road({ steps: [1, 1] }),
+            flag({ player: 1, node: 6173 }),
+            road({ player: 1, node: 6173, steps: [4, 4, 5] }),
+        ];
+        const orders = [
+            commands,
+            commands.toReversed(),
+            [commands[3], commands[0], commands[2], commands[1]],
+        ];
+        const games = orders.map((order) => {
+            const events: CommandRefused[] = [];
+            const game = play(1, order, 4, events);
+            expect(events).toEqual([
+                { player: 1, seq: 1, reason: 'flag is in the way' },
+            ]);
+            expect(roadsAt(game, 6169)).toEqual([[1, 1]]);
+
+            return hash(game);
+        });
+
+        expect(new Set(games).size).toBe(1);
+    });
+
+    it('that are equal give an equal hash, however they came to be', () => {
+        const one = play(1, [flag(), road()], 10);
+        const commands = [
+            // The other way around, from a flag that was there first.
+            flag({ tick: 0, node: 6172 }),
+            road({ tick: 1, node: 6172, steps: [4, 4, 4] }),
+            mark({ type: 'unroad', tick: 2, node: 6170 }),
+            road({ tick: 3, node: 6172, steps: [4, 4, 4] }),
+            // Refused, so it leaves no trace.
+            road({ tick: 4, node: 6172, steps: [4, 4, 4] }),
+        ];
+        const other = play(1, commands, 10);
+
+        expect(hash(other)).toBe(hash(one));
+        expect(hash(play(1, commands.slice(0, 3), 10))).not.toBe(hash(one));
+    });
+
+    it('count in the hash while they wait, with every step', () => {
+        const waiting = [
+            [1, 1],
+            [1, 2],
+            [1, 1, 1],
+        ].map((steps) => hash(play(1, [road({ steps })], 1)));
+
+        expect(new Set(waiting).size).toBe(3);
+    });
+
+    it('that tie are settled by their steps, whichever arrives first', () => {
+        const ways = [
+            [1, 1],
+            [1, 1, 1],
+        ].map((steps) => road({ steps }));
+        const games = [ways, ways.toReversed()].map((roads) =>
+            play(1, [flag(), ...roads], 2),
+        );
+
+        expect(games[0].queue).toHaveLength(3);
+        expect(games[1].queue).toEqual(games[0].queue);
+        expect(enqueue(games[0], road({ steps: [1, 1] }))).toBeNull();
+        expect(games[0].queue).toHaveLength(3);
+    });
+
+    it('are not changed by the caller afterwards', () => {
+        const steps = [1, 1];
+        const game = play(1, [road({ steps })], 0);
+        steps[0] = 6;
+
+        expect(game.queue[0].steps).toEqual([1, 1]);
+    });
+
+    it('may be as long as the limit', () => {
+        const steps = Array<number>(LONGEST_ROAD).fill(1);
+
+        expect(enqueue(play(1, [], 0), road({ steps }))).toBeNull();
+    });
+
+    it.each([
+        ['are missing', undefined],
+        ['are no list', '11' as unknown as number[]],
+        ['are too many', Array<number>(LONGEST_ROAD + 1).fill(1)],
+        ['leave the range', [1, 0]],
+        ['leave the range', [7, 1]],
+        ['are not whole', [1, 1.5]],
+        ['are not numbers', [1, '1' as unknown as number]],
+        ['have a hole', Array<number>(2)],
+    ])('are refused on arrival when their steps %s', (_, steps) => {
+        const game = play(1, [], 0);
+        const before = hash(game);
+
+        expect(enqueue(game, road({ steps }))).toBe('steps are not valid');
+        expect(hash(game)).toBe(before);
+    });
+
+    it('are the only commands with steps', () => {
+        expect(enqueue(play(1, [], 0), flag({ steps: [1, 1] }))).toBe(
+            'steps are not valid',
+        );
+    });
+});
+
 describe('the hash', () => {
     it('covers every part of the state', () => {
         const changes: ((game: Game) => void)[] = [
@@ -288,6 +494,8 @@ describe('the hash', () => {
             (game) => game.marks[3]++,
             (game) => game.flags[0]++,
             (game) => game.flags[game.flags.length - 1]++,
+            (game) => game.roads[0]++,
+            (game) => game.roads[game.roads.length - 1]++,
             (game) => game.map.height[0]++,
             (game) => game.map.amount[game.map.amount.length - 1]++,
         ];

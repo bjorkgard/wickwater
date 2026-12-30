@@ -1,11 +1,21 @@
-import { Matrix4, MeshStandardMaterial, Vector3 } from 'three';
+import { Matrix4, MeshStandardMaterial, Ray, Vector3 } from 'three';
 import type { EventDispatcher, InstancedMesh } from 'three';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { noFlags } from '../sim/roads';
+import type { GameMap, MapSize } from '../sim/map';
+import {
+    findRoad,
+    nodesAlong,
+    noFlags,
+    noRoads,
+    withoutRoadsAt,
+    withRoad,
+} from '../sim/roads';
+import type { Network } from '../sim/roads';
 import { testValley } from '../sim/test-valley';
 import { Ground } from './ground';
 import type { Files } from './look.js';
-import { clothColor, FlagMeshes } from './roads';
+import { visibleHeight } from './picking';
+import { clothColor, FlagMeshes, RoadPicture, RoadPreview } from './roads';
 
 // Node cannot load pictures, and no test here looks at one.
 vi.mock('./look.js', () => ({ surface: () => new MeshStandardMaterial() }));
@@ -67,6 +77,29 @@ describe('flags', () => {
             true,
             true,
         ]);
+    });
+
+    it('are hit by a ray, the nearest one first', () => {
+        const drawn = build();
+        const from = ground.position(6169);
+        const behind = ground.position(6169 - 128 * 2);
+        drawn.show(
+            noFlags(128)
+                .with(6169, 0)
+                .with(6169 - 128 * 2, 1),
+        );
+        const north = new Vector3(0, 0, -1);
+        const ray = (x: number, y: number) =>
+            new Ray(new Vector3(from.x + x, from.y + y, from.z + 30), north);
+
+        expect(drawn.hit(ray(0.5, 2))?.node).toBe(6169);
+        expect(drawn.hit(ray(0.5, 2))?.point.z).toBeCloseTo(from.z, 0);
+        expect(drawn.hit(ray(-3, 2))).toBeNull();
+        // Over the first one, if the other stands higher.
+        const over = behind.y - from.y + 2;
+        expect(drawn.hit(ray(0.5, 40))).toBeNull();
+        drawn.show(noFlags(128).with(6169 - 128 * 2, 1));
+        expect(drawn.hit(ray(0.5, over))?.node).toBe(6169 - 128 * 2);
     });
 
     it('free everything they made', () => {
@@ -178,4 +211,217 @@ describe('the cloth', () => {
             );
         }
     });
+});
+
+describe('the road picture', () => {
+    const { map } = ground;
+    const hub = 6169;
+    const empty: Network = {
+        map,
+        flags: noFlags(128).with(hub, 0),
+        roads: noRoads(128),
+    };
+    const dotsOf = ({ picture }: RoadPicture) =>
+        picture.image.data as Uint8Array;
+    const shown = ({ flags, roads }: Network) => {
+        const picture = new RoadPicture(ground);
+        picture.show(flags, roads);
+
+        return picture;
+    };
+    const isSame = (a: RoadPicture, b: RoadPicture) =>
+        dotsOf(a).every((dot, i) => dot === dotsOf(b)[i]);
+
+    /** Meters to the middle of a road, read as the shader does it. */
+    const fromRoad = (picture: RoadPicture, x: number, z: number) => {
+        const { width, height } = picture.picture.image;
+        const {
+            x: west,
+            y: north,
+            z: across,
+            w: down,
+        } = picture.uniforms.uRoads.value;
+        const column = Math.floor((x - west) * across * width);
+        const row = Math.floor((z - north) * down * height);
+
+        return (1 - dotsOf(picture)[row * width + column] / 255) * 1.5;
+    };
+
+    it('has a road along the way, and nothing beside it', () => {
+        const steps = [1, 1, 1, 1];
+        const picture = shown(withRoad(empty, 0, hub, steps));
+        const { x, z } = ground.position(hub);
+
+        for (let along = 0; along <= 16; along += 0.5) {
+            expect(fromRoad(picture, x + along, z)).toBeLessThan(0.4);
+            expect(fromRoad(picture, x + along, z + 1)).toBeGreaterThan(0.2);
+            expect(fromRoad(picture, x + along, z + 2.3)).toBe(1.5);
+        }
+
+        expect(fromRoad(picture, x - 3, z)).toBe(1.5);
+        // The patch at a flag is half a meter wider than a road.
+        expect(fromRoad(picture, x, z + 0.75)).toBeLessThan(0.55);
+        expect(fromRoad(picture, x + 8, z + 0.75)).toBeGreaterThan(0.45);
+        expect(fromRoad(picture, x - 0.75, z)).toBeLessThan(0.55);
+    });
+
+    it('bends softly past a node', () => {
+        const picture = shown(withRoad(empty, 0, hub, [1, 1, 2, 2]));
+        const { x, z } = ground.position(hub + 2);
+
+        // The sharp corner is cut by half a meter.
+        expect(fromRoad(picture, x - 0.3, z + 0.4)).toBeLessThan(0.35);
+        expect(fromRoad(picture, x + 0.6, z - 0.6)).toBeGreaterThan(0.9);
+    });
+
+    it('looks the same however it came to be, and is empty at the end', () => {
+        const picture = shown(empty);
+        const { picture: dots } = picture;
+        dots.clearUpdateRanges();
+        let land = empty;
+        const show = (next: Network) => {
+            land = next;
+            dots.clearUpdateRanges();
+            const before = dotsOf(picture).slice();
+            picture.show(land.flags, land.roads);
+            expect(isSame(picture, shown(land))).toBe(true);
+
+            // Exactly what differs is sent, or a little more.
+            const isSent = new Uint8Array(before.length);
+
+            for (const { start, count } of dots.updateRanges) {
+                isSent.fill(1, start / 4, (start + count) / 4);
+            }
+
+            const sent = isSent.filter(Boolean).length;
+            expect(
+                before.every(
+                    (dot, i) => dot === dotsOf(picture)[i] || isSent[i],
+                ),
+            ).toBe(true);
+            expect(sent).toBeLessThan(before.length / 50);
+
+            return sent;
+        };
+
+        expect(show(withRoad(land, 0, hub, [1, 1, 2, 2]))).toBeGreaterThan(0);
+        show(withRoad(land, 0, hub, [6, 1, 1, 1]));
+        // A flag that splits a road only adds a patch.
+        show({ ...land, flags: land.flags.with(hub + 2, 0) });
+        expect(show({ ...land, flags: land.flags.with(8240, 0) })).toBe(0);
+        show({ ...land, roads: withoutRoadsAt(land, hub + 1) });
+        show({ ...land, roads: withoutRoadsAt(land, hub) });
+        show({ ...land, roads: withoutRoadsAt(land, hub + 2) });
+        expect(dotsOf(picture).some(Boolean)).toBe(false);
+    });
+
+    it('has every edge of the map inside it', () => {
+        const last = 128 * 128 - 1;
+        const picture = shown({
+            map,
+            flags: noFlags(128).with(0, 0).with(2, 0).with(last, 0),
+            // By hand, because water and hills would not allow them.
+            roads: noRoads(128)
+                .with(0, 0b1)
+                .with(1, 0b1001)
+                .with(2, 0b1000)
+                .with(last, 0b1000)
+                .with(last - 1, 0b1001),
+        });
+        const { width, height } = picture.picture.image;
+        const isEdge = (i: number) =>
+            i < width ||
+            i >= width * (height - 1) ||
+            i % width === 0 ||
+            i % width === width - 1;
+
+        expect(dotsOf(picture).some(Boolean)).toBe(true);
+        expect(dotsOf(picture).some((dot, i) => dot > 0 && isEdge(i))).toBe(
+            false,
+        );
+        const { x, z } = ground.position(last);
+        expect(fromRoad(picture, x, z)).toBe(0);
+    });
+});
+
+describe('the preview of a road', () => {
+    const eye = new Vector3(0, 60, 0);
+    const start = 6169;
+    const steps = [1, 1, 2, 2];
+    const open = () => {
+        const preview = new RoadPreview(ground);
+        const [dots, cross] = preview.meshes as [InstancedMesh, InstancedMesh];
+
+        return { preview, dots, cross };
+    };
+
+    it('is a row of dots just above the land, up to the end', () => {
+        const { preview, dots, cross } = open();
+        preview.show({ start, steps });
+        preview.update(eye);
+        const places = placesOf(dots);
+        const end = ground.position(nodesAlong(128, start, steps)[4]);
+        const last = places[places.length - 1];
+
+        expect([dots.visible, cross.visible]).toEqual([true, false]);
+        expect(places).toHaveLength(7);
+        expect(Math.hypot(last.x - end.x, last.z - end.z)).toBeLessThan(0.01);
+        places.forEach(({ x, y, z }, i) => {
+            const lift = y - visibleHeight(ground, x, z);
+            expect(lift).toBeGreaterThan(0.1);
+            expect(lift).toBeLessThan(0.4);
+
+            if (i > 0) {
+                const before = places[i - 1];
+                const gap = Math.hypot(x - before.x, z - before.z);
+                expect(gap).toBeGreaterThan(1.5);
+                expect(gap).toBeLessThan(i === places.length - 1 ? 4.1 : 2.5);
+            }
+        });
+    });
+
+    it('is a cross at the node where it fails, and nothing without one', () => {
+        const { preview, dots, cross } = open();
+        preview.show({ node: 7016 });
+        preview.update(eye);
+        const { x, z } = ground.position(7016);
+        const at = new Vector3().setFromMatrixPosition(cross.matrix);
+        expect([dots.visible, cross.visible]).toEqual([false, true]);
+        expect(Math.hypot(at.x - x, at.z - z)).toBeLessThan(0.01);
+
+        preview.show(null);
+        preview.update(eye);
+        expect([dots.visible, cross.visible]).toEqual([false, false]);
+    });
+});
+
+it('a road is found fast on the huge map, also when it must look everywhere', () => {
+    const size: MapSize = 256;
+    const nodes = size * size;
+    const start = 128 * size + 100;
+    const end = start + 2;
+    const map: GameMap = {
+        ...testValley(size),
+        height: new Int16Array(nodes).fill(10),
+        terrain: new Uint8Array(nodes),
+        water: new Int16Array(nodes),
+        resource: new Uint8Array(nodes),
+    };
+
+    // Nobody gets up to the end, so every node near enough is searched.
+    map.height[end] = 100;
+    const flags = noFlags(size).with(start, 0);
+    const land = { map, flags, roads: noRoads(size) };
+    const times = Array.from({ length: 20 }, () => {
+        const before = performance.now();
+        expect(findRoad(land, 0, start, end)).toEqual({
+            reason: 'road is too steep',
+            node: end,
+        });
+
+        return performance.now() - before;
+    });
+
+    // The quickest one, because other programs may slow down the rest.
+    expect(Math.min(...times)).toBeLessThan(8);
 });

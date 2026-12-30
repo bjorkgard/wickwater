@@ -2,8 +2,18 @@ import { encode } from './map';
 import type { GameMap } from './map';
 import { createRng, nextRandom } from './random';
 import type { Rng } from './random';
-import { flagRefusal, noFlags, unflagRefusal } from './roads';
-import type { Flags, RuleRefusal } from './roads';
+import {
+    flagRefusal,
+    LONGEST_ROAD,
+    noFlags,
+    noRoads,
+    roadRefusal,
+    unflagRefusal,
+    unroadRefusal,
+    withoutRoadsAt,
+    withRoad,
+} from './roads';
+import type { Flags, Roads, RuleRefusal } from './roads';
 
 export const TICKS_PER_SECOND = 10;
 
@@ -16,7 +26,7 @@ const STRONGEST_WIND = 8;
 const LIMIT_32_BIT = 0x100000000;
 
 // The place in this list is used for sorting and hashing. Add new ones at the end.
-const COMMAND_TYPES = ['mark', 'flag', 'unflag'] as const;
+const COMMAND_TYPES = ['mark', 'flag', 'unflag', 'road', 'unroad'] as const;
 
 export interface Command {
     /** The tick that applies it. */
@@ -25,7 +35,10 @@ export interface Command {
     /** Orders the commands of one player within a tick. */
     seq: number;
     type: (typeof COMMAND_TYPES)[number];
+    /** Any node in the middle of a road names that road. */
     node: number;
+    /** Only for `road`: the directions from its start at `node` to its end. */
+    steps?: number[];
 }
 
 export interface Wind {
@@ -44,6 +57,8 @@ export interface Game {
     marks: Int32Array<ArrayBuffer>;
     /** Every change makes a new array, so another one means other flags. */
     flags: Flags;
+    /** New at every change, like `flags`. */
+    roads: Roads;
     map: GameMap;
     /** Commands that wait for their tick, in the order they will be applied. */
     queue: Command[];
@@ -55,7 +70,8 @@ export type Refusal =
     | 'player is unknown'
     | 'seq is not valid'
     | 'type is unknown'
-    | 'node is off the map';
+    | 'node is off the map'
+    | 'steps are not valid';
 
 /** A command that the rules refused in its tick. It is not part of the game. */
 export interface CommandRefused {
@@ -76,6 +92,7 @@ export function createGame(seed: number, map: GameMap): Game {
         },
         marks: new Int32Array(PLAYERS).fill(-1),
         flags: noFlags(map.size),
+        roads: noRoads(map.size),
         map,
         queue: [],
     };
@@ -92,20 +109,26 @@ export function enqueue(game: Game, command: Command): Refusal | null {
         return refusal;
     }
 
-    const { tick, player, seq, type, node } = command;
+    const { tick, player, seq, type, node, steps } = command;
+    const kept: Command = { tick, player, seq, type, node };
+
+    if (steps) {
+        kept.steps = [...steps];
+    }
+
     const place = game.queue.findIndex((other) => compare(other, command) >= 0);
 
     if (place === -1) {
-        game.queue.push({ tick, player, seq, type, node });
+        game.queue.push(kept);
     } else if (compare(game.queue[place], command) !== 0) {
-        game.queue.splice(place, 0, { tick, player, seq, type, node });
+        game.queue.splice(place, 0, kept);
     }
 
     return null;
 }
 
 function refusalOf(game: Game, command: Command): Refusal | null {
-    const { tick, player, seq, type, node } = command;
+    const { tick, player, seq, type, node, steps } = command;
 
     if (!isWholeBelow(tick, LIMIT_32_BIT)) {
         return 'tick is not valid';
@@ -131,7 +154,21 @@ function refusalOf(game: Game, command: Command): Refusal | null {
         return 'node is off the map';
     }
 
+    if (type === 'road' ? !areSteps(steps) : steps !== undefined) {
+        return 'steps are not valid';
+    }
+
     return null;
+}
+
+/** Whether these are directions, and not too many. The rules do the rest. */
+function areSteps(steps: unknown): boolean {
+    return (
+        Array.isArray(steps) &&
+        steps.length <= LONGEST_ROAD &&
+        // Spread, because `every` skips the holes in a list.
+        [...steps].every((step) => isWholeBelow(step, 7) && step > 0)
+    );
 }
 
 function isWholeBelow(value: number, limit: number): boolean {
@@ -144,8 +181,15 @@ function compare(a: Command, b: Command): number {
         a.player - b.player ||
         a.seq - b.seq ||
         COMMAND_TYPES.indexOf(a.type) - COMMAND_TYPES.indexOf(b.type) ||
-        a.node - b.node
+        a.node - b.node ||
+        compareSteps(a.steps ?? [], b.steps ?? [])
     );
+}
+
+function compareSteps(a: number[], b: number[]): number {
+    const other = a.findIndex((step, i) => step !== b[i]);
+
+    return a.length - b.length || (other === -1 ? 0 : a[other] - b[other]);
 }
 
 /** Runs exactly one tick. Returns what the rules refused, in order. */
@@ -174,7 +218,7 @@ export function step(game: Game): CommandRefused[] {
 /** Returns why the rules refused the command, or null when it is done. */
 function apply(
     game: Game,
-    { player, type, node }: Command,
+    { player, type, node, steps = [] }: Command,
 ): RuleRefusal | null {
     switch (type) {
         case 'mark':
@@ -182,7 +226,7 @@ function apply(
 
             return null;
         case 'flag': {
-            const refusal = flagRefusal(game.map, game.flags, node);
+            const refusal = flagRefusal(game, player, node);
 
             if (!refusal) {
                 game.flags = game.flags.with(node, player);
@@ -194,7 +238,28 @@ function apply(
             const refusal = unflagRefusal(game.flags, player, node);
 
             if (!refusal) {
+                game.roads = withoutRoadsAt(game, node);
                 game.flags = game.flags.with(node, -1);
+            }
+
+            return refusal;
+        }
+        case 'road': {
+            const refusal = roadRefusal(game, player, node, steps);
+
+            if (!refusal) {
+                const { flags, roads } = withRoad(game, player, node, steps);
+                game.flags = flags;
+                game.roads = roads;
+            }
+
+            return refusal?.reason ?? null;
+        }
+        case 'unroad': {
+            const refusal = unroadRefusal(game, player, node);
+
+            if (!refusal) {
+                game.roads = withoutRoadsAt(game, node);
             }
 
             return refusal;
@@ -217,7 +282,7 @@ function turnWind({ rng, wind }: Game): void {
 
 /** A 32-bit fingerprint (FNV-1a) of the whole state, waiting commands included. */
 export function hash(game: Game): number {
-    const { tick, rng, wind, marks, flags, queue, map } = game;
+    const { tick, rng, wind, marks, flags, roads, queue, map } = game;
     let result = 0x811c9dc5;
 
     const addByte = (byte: number) => {
@@ -235,6 +300,7 @@ export function hash(game: Game): number {
     add(wind.strength);
     marks.forEach(add);
     flags.forEach((owner) => addByte(owner & 255));
+    roads.forEach(addByte);
     add(queue.length);
 
     for (const command of queue) {
@@ -243,6 +309,8 @@ export function hash(game: Game): number {
         add(command.seq);
         add(COMMAND_TYPES.indexOf(command.type));
         add(command.node);
+        add(command.steps?.length ?? 0);
+        command.steps?.forEach(add);
     }
 
     encode(map).forEach(addByte);

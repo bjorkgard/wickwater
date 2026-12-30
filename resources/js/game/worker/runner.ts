@@ -46,6 +46,8 @@ export interface Snapshot {
     marks: Game['marks'];
     /** Left out when they are the same as in the snapshot before. */
     flags?: Game['flags'];
+    /** The same goes for these. */
+    roads?: Game['roads'];
 }
 
 export type Reply =
@@ -68,6 +70,7 @@ export class Runner {
     private lastSnapshotAt = -Infinity;
     private lastSnapshotTick = -1;
     private sentFlags: Game['flags'] | null = null;
+    private sentRoads: Game['roads'] | null = null;
 
     constructor(
         private readonly now: () => number,
@@ -151,15 +154,17 @@ export class Runner {
         const snapshotAt = this.lastSnapshotAt + MS_BETWEEN_SNAPSHOTS;
 
         if (game.tick !== this.lastSnapshotTick && this.now() >= snapshotAt) {
-            const { tick, wind, marks, flags } = game;
+            const { tick, wind, marks, flags, roads } = game;
             this.post({
                 type: 'snapshot',
                 tick,
                 wind,
                 marks,
                 ...(flags !== this.sentFlags && { flags }),
+                ...(roads !== this.sentRoads && { roads }),
             });
             this.sentFlags = flags;
+            this.sentRoads = roads;
             this.lastSnapshotAt = this.now();
             this.lastSnapshotTick = tick;
         }

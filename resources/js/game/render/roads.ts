@@ -1,4 +1,8 @@
 import {
+    Box3,
+    BufferAttribute,
+    CircleGeometry,
+    Color,
     CylinderGeometry,
     DataTexture,
     DoubleSide,
@@ -8,18 +12,28 @@ import {
     LinearFilter,
     LinearMipmapLinearFilter,
     Matrix4,
+    Mesh,
+    MeshBasicMaterial,
     MeshStandardMaterial,
     PlaneGeometry,
+    Quaternion,
+    Ray,
+    RedFormat,
+    RingGeometry,
     SRGBColorSpace,
+    Vector3,
+    Vector4,
 } from 'three';
 import type { BufferGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { noFlags } from '../sim/roads';
-import type { Flags } from '../sim/roads';
-import { noise } from './ground';
+import { neighbour } from '../sim/map';
+import { LONGEST_ROAD, nodesAlong, noFlags, noRoads } from '../sim/roads';
+import type { Flags, Roads } from '../sim/roads';
+import { noise, SPACING } from './ground';
 import type { Ground } from './ground';
 import { surface } from './look.js';
 import type { Files } from './look.js';
+import { GROW_EVERY, LIFT, TALLOW, visibleHeight } from './picking';
 import { worn } from './water';
 
 const SOOT = 0x1b1614;
@@ -42,9 +56,18 @@ const SUNK = 0.4;
 
 const PIXELS_PER_METER = 160;
 
+/** Where a click hits a flag. The cloth hangs down and waves inside its box. */
+const HIT_BOXES = [
+    new Box3(new Vector3(-0.15, 0, -0.15), new Vector3(0.15, POLE, 0.15)),
+    new Box3(
+        new Vector3(0, CLOTH - HEIGHT / 2 - 0.1, -0.15),
+        new Vector3(WIDTH + 0.05, CLOTH + HEIGHT / 2, 0.15),
+    ),
+];
+
 type FlagMesh = InstancedMesh<BufferGeometry, MeshStandardMaterial[]>;
 
-/** Every flag on the map. They are scenery: a click goes through to the land. */
+/** Every flag on the map. */
 export class FlagMeshes {
     /** Add this to the scene. */
     readonly group = new Group();
@@ -55,6 +78,8 @@ export class FlagMeshes {
     /** One for each player, with its own part of the cloth picture. */
     private readonly shapes: BufferGeometry[];
     private meshes: FlagMesh[] = [];
+    /** Where every flag stands. */
+    private places: { node: number; at: Vector3 }[] = [];
 
     constructor(
         private readonly ground: Ground,
@@ -73,19 +98,25 @@ export class FlagMeshes {
     /** Draws these flags and no others. */
     show(flags: Flags): void {
         this.clear();
+        this.places = [...flags.keys()]
+            .filter((node) => flags[node] !== -1)
+            .map((node) => {
+                const { x, y, z } = this.ground.position(node);
+
+                return { node, at: new Vector3(x, y, z) };
+            });
         this.meshes = this.shapes.map((shape, player) => {
-            const nodes = [...flags.keys()].filter(
-                (node) => flags[node] === player,
+            const own = this.places.filter(
+                ({ node }) => flags[node] === player,
             );
             const mesh: FlagMesh = new InstancedMesh(
                 shape,
                 this.materials,
-                nodes.length,
+                own.length,
             );
-            nodes.forEach((node, i) => {
-                const { x, y, z } = this.ground.position(node);
-                mesh.setMatrixAt(i, new Matrix4().makeTranslation(x, y, z));
-            });
+            own.forEach(({ at }, i) =>
+                mesh.setMatrixAt(i, new Matrix4().makeTranslation(at)),
+            );
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             // They stand all over the map, so some are nearly always in sight.
@@ -94,6 +125,31 @@ export class FlagMeshes {
             return mesh;
         });
         this.group.add(...this.meshes);
+    }
+
+    /** The flag whose pole or cloth a ray meets first, and where. */
+    hit(ray: Ray): { node: number; point: Vector3 } | null {
+        const local = new Ray();
+        const point = new Vector3();
+        let first: { node: number; point: Vector3 } | null = null;
+        let shortest = Infinity;
+
+        for (const { node, at } of this.places) {
+            local.copy(ray).origin.sub(at);
+
+            for (const box of HIT_BOXES) {
+                const distance =
+                    local.intersectBox(box, point)?.distanceTo(local.origin) ??
+                    Infinity;
+
+                if (distance < shortest) {
+                    shortest = distance;
+                    first = { node, point: point.clone().add(at) };
+                }
+            }
+        }
+
+        return first;
     }
 
     dispose(): void {
@@ -249,3 +305,388 @@ objectNormal = normalize(objectNormal + vec3(-cos(wave) * .55 * position.x, 0., 
 const WAVE = `#include <begin_vertex>
 transformed.z += sin(wave) * .085 * position.x;
 transformed.y -= position.x * position.x * .09;`;
+
+interface Spot {
+    x: number;
+    z: number;
+}
+
+/** Straight pieces in the bend that a road makes at a node. */
+const BEND_PIECES = 6;
+
+const between = (a: Spot, b: Spot, part: number): Spot => ({
+    x: a.x + (b.x - a.x) * part,
+    z: a.z + (b.z - a.z) * part,
+});
+
+/**
+ * A road bends softly at a node: from the middle of the step before it to the
+ * middle of the step after it, without touching the node itself.
+ */
+function bend(before: Spot, node: Spot, after: Spot): Spot[] {
+    const [from, to] = [between(before, node, 0.5), between(node, after, 0.5)];
+
+    return Array.from({ length: BEND_PIECES + 1 }, (_, i) => {
+        const part = i / BEND_PIECES;
+
+        return between(
+            between(from, node, part),
+            between(node, to, part),
+            part,
+        );
+    });
+}
+
+/** Dots of the road picture in a meter. */
+const DOTS = 2;
+
+/** Meters from the middle of a road where the road picture ends. */
+const ROAD_REACH = 1.5;
+
+/** Meters that the round patch at a flag is wider than a road, each way. */
+const PATCH = 0.5;
+
+/** Meters of the road picture outside the map, so no road touches its edge. */
+const MARGIN = 4;
+
+/** Meters from a node to where its part of a road has ended. */
+const NODE_REACH = SPACING / 2 + ROAD_REACH;
+
+/**
+ * Shader lines that tell how many meters a place is from the middle of a road.
+ * From `ROAD_REACH` on it is always that.
+ */
+export const ROAD_PARS = `uniform sampler2D tRoads; uniform vec4 uRoads;
+float fromRoad(vec2 at){ return (1. - texture2D(tRoads, (at - uRoads.xy) * uRoads.zw).r) * ${ROAD_REACH.toFixed(1)}; }`;
+
+/**
+ * All roads from above, for the shaders of the land and of low plants. Every
+ * dot holds how near the middle of a road is. That stays exact between dots,
+ * while the road itself would get steps of half a meter.
+ */
+export class RoadPicture {
+    /** For a shader that has `ROAD_PARS`. */
+    readonly uniforms: {
+        tRoads: { value: DataTexture };
+        uRoads: { value: Vector4 };
+    };
+    readonly picture: DataTexture;
+    private readonly dots: Uint8Array<ArrayBuffer>;
+    private readonly columns: number;
+    private readonly rows: number;
+    private flags: Flags;
+    private roads: Roads;
+
+    constructor(private readonly ground: Ground) {
+        const { width, depth, map } = ground;
+        this.columns = Math.ceil((width + 2 * MARGIN) * DOTS);
+        this.rows = Math.ceil((depth + 2 * MARGIN) * DOTS);
+        this.dots = new Uint8Array(this.columns * this.rows);
+        this.flags = noFlags(map.size);
+        this.roads = noRoads(map.size);
+        this.picture = new DataTexture(
+            this.dots,
+            this.columns,
+            this.rows,
+            RedFormat,
+        );
+        this.picture.magFilter = LinearFilter;
+        this.picture.minFilter = LinearFilter;
+        this.picture.needsUpdate = true;
+        this.uniforms = {
+            tRoads: { value: this.picture },
+            uRoads: {
+                value: new Vector4(
+                    -MARGIN,
+                    -MARGIN,
+                    DOTS / this.columns,
+                    DOTS / this.rows,
+                ),
+            },
+        };
+    }
+
+    /** Paints again only around the nodes where something is different. */
+    show(flags: Flags, roads: Roads): void {
+        const before = { flags: this.flags, roads: this.roads };
+        this.flags = flags;
+        this.roads = roads;
+
+        for (let node = 0; node < roads.length; node++) {
+            const hadFlag = before.flags[node] !== -1;
+            const hasFlag = flags[node] !== -1;
+
+            if (
+                roads[node] !== before.roads[node] ||
+                (roads[node] !== 0 && hasFlag !== hadFlag)
+            ) {
+                this.paint(node);
+            }
+        }
+    }
+
+    /** Paints the square around a node, with all roads that reach into it. */
+    private paint(node: number): void {
+        const { size } = this.ground.map;
+        const { x, z } = this.ground.position(node);
+        const lines: Line[] = [];
+        const [row, column] = [Math.floor(node / size), node % size];
+
+        // Two nodes away a road can still reach into the square.
+        for (let down = Math.max(0, row - 2); down <= row + 2; down++) {
+            for (
+                let along = Math.max(0, column - 2);
+                along <= Math.min(size - 1, column + 2);
+                along++
+            ) {
+                if (down < size) {
+                    lines.push(...this.linesAt(down * size + along));
+                }
+            }
+        }
+
+        const first = (meters: number) =>
+            Math.floor((meters - NODE_REACH + MARGIN) * DOTS);
+        const end = (meters: number) =>
+            Math.ceil((meters + NODE_REACH + MARGIN) * DOTS);
+        const [left, right] = [first(x), end(x)];
+
+        for (let j = first(z); j < end(z); j++) {
+            for (let i = left; i < right; i++) {
+                const at = {
+                    x: (i + 0.5) / DOTS - MARGIN,
+                    z: (j + 0.5) / DOTS - MARGIN,
+                };
+                const nearest = lines.reduce(
+                    (least, line) => Math.min(least, distanceTo(line, at)),
+                    ROAD_REACH,
+                );
+                this.dots[j * this.columns + i] =
+                    (1 - nearest / ROAD_REACH) * 255;
+            }
+
+            // three.js counts four numbers for every dot, also when it has one.
+            this.picture.addUpdateRange(
+                (j * this.columns + left) * 4,
+                (right - left) * 4,
+            );
+        }
+
+        this.picture.needsUpdate = true;
+    }
+
+    /** The part of the roads that belongs to one node. */
+    private linesAt(node: number): Line[] {
+        if (this.roads[node] === 0) {
+            return [];
+        }
+
+        const { size } = this.ground.map;
+        const here = this.ground.position(node);
+        const others = [1, 2, 3, 4, 5, 6]
+            .filter((direction) => this.roads[node] & (1 << (direction - 1)))
+            .map((direction) =>
+                this.ground.position(neighbour(size, node, direction)),
+            );
+
+        if (this.flags[node] === -1) {
+            const points = bend(others[0], here, others[1]);
+
+            return points
+                .slice(1)
+                .map((to, i) => ({ from: points[i], to, wider: 0 }));
+        }
+
+        return [
+            { from: here, to: here, wider: PATCH },
+            ...others.map((other) => ({
+                from: here,
+                to: between(here, other, 0.5),
+                wider: 0,
+            })),
+        ];
+    }
+}
+
+interface Line {
+    from: Spot;
+    to: Spot;
+    /** Meters that count as its middle, all around. */
+    wider: number;
+}
+
+function distanceTo({ from, to, wider }: Line, at: Spot): number {
+    const [east, south] = [to.x - from.x, to.z - from.z];
+    const length = east * east + south * south;
+    const along =
+        length === 0
+            ? 0
+            : ((at.x - from.x) * east + (at.z - from.z) * south) / length;
+    const nearest = between(from, to, Math.min(1, Math.max(0, along)));
+
+    return Math.max(0, Math.hypot(at.x - nearest.x, at.z - nearest.z) - wider);
+}
+
+/** Dots of a planned road for every step. */
+const DOTS_PER_STEP = 2;
+
+/** The most that dots grow with the distance. Larger ones would touch. */
+const LARGEST_DOT = 1.5;
+
+const UP = new Vector3(0, 1, 0);
+
+/** A road that could be built, or the node where one fails. */
+export type Preview = { start: number; steps: number[] } | { node: number };
+
+/**
+ * A planned road as a row of dots, or a cross where it fails. Both are pale with
+ * a dark rim, so one of the two stands out on any ground.
+ */
+export class RoadPreview {
+    /** Add these to the scene. */
+    readonly meshes: Mesh[];
+    private readonly dots: InstancedMesh<BufferGeometry, MeshBasicMaterial>;
+    private readonly cross: Mesh<BufferGeometry, MeshBasicMaterial>;
+    /** The middle of every dot, or of the cross. */
+    private spots: Spot[] = [];
+    private size = 0;
+
+    constructor(private readonly ground: Ground) {
+        this.dots = new InstancedMesh(
+            mergeGeometries([
+                colored(new CircleGeometry(0.42, 16), TALLOW),
+                colored(new RingGeometry(0.42, 0.64, 16), SOOT),
+            ]).rotateX(-Math.PI / 2),
+            new MeshBasicMaterial({ vertexColors: true }),
+            LONGEST_ROAD * DOTS_PER_STEP,
+        );
+        this.dots.frustumCulled = false;
+        this.cross = new Mesh(
+            crossShape(),
+            // Over everything, or the tree that is in the way would hide it.
+            new MeshBasicMaterial({ vertexColors: true, depthTest: false }),
+        );
+        this.cross.renderOrder = 1;
+        this.cross.matrixAutoUpdate = false;
+        this.meshes = [this.dots, this.cross];
+        this.show(null);
+    }
+
+    show(preview: Preview | null): void {
+        const { ground, dots, cross } = this;
+        dots.visible = preview !== null && 'steps' in preview;
+        cross.visible = preview !== null && 'node' in preview;
+        this.spots = [];
+        // Whatever the distance is, `update` must lay them out again.
+        this.size = 0;
+
+        if (preview && 'node' in preview) {
+            this.spots = [ground.position(preview.node)];
+        } else if (preview) {
+            const nodes = nodesAlong(
+                ground.map.size,
+                preview.start,
+                preview.steps,
+            ).map((node) => ground.position(node));
+
+            // In the middle of every step and in every bend, where the road
+            // will be. None at the start, because a flag stands there, and only
+            // one in the last step, because a ring lies around the end.
+            this.spots = nodes.slice(1).flatMap((to, i) => {
+                const after = nodes[i + 2];
+
+                return after
+                    ? [
+                          between(nodes[i], to, 0.5),
+                          bend(nodes[i], to, after)[BEND_PIECES / 2],
+                      ]
+                    : [to];
+            });
+        }
+    }
+
+    /** Call it once per frame. Does nothing if it already looks like that. */
+    update(eye: Vector3): void {
+        const { ground, spots, dots, cross } = this;
+
+        if (spots.length === 0) {
+            return;
+        }
+
+        const { x, z } = spots[spots.length - 1];
+        const end = new Vector3(x, visibleHeight(ground, x, z), z);
+        const size = Math.ceil(eye.distanceTo(end) / GROW_EVERY);
+
+        if (size === this.size) {
+            return;
+        }
+
+        this.size = size;
+
+        if (cross.visible) {
+            cross.matrix.copy(this.lay(spots[0], size));
+
+            return;
+        }
+
+        const dot = Math.min((size + 1) / 2, LARGEST_DOT);
+        dots.count = spots.length;
+        spots.forEach((spot, i) => dots.setMatrixAt(i, this.lay(spot, dot)));
+        dots.instanceMatrix.needsUpdate = true;
+    }
+
+    dispose(): void {
+        for (const mesh of [this.dots, this.cross]) {
+            mesh.geometry.dispose();
+            mesh.material.dispose();
+        }
+
+        this.dots.dispose();
+    }
+
+    /** Flat on the land, or on the water, as it is seen. */
+    private lay({ x, z }: Spot, size: number): Matrix4 {
+        const { ground } = this;
+        const y = visibleHeight(ground, x, z);
+        const { east, south } =
+            y > ground.height(x, z)
+                ? { east: 0, south: 0 }
+                : ground.slope(x, z);
+
+        return new Matrix4().compose(
+            new Vector3(x, y + LIFT * size, z),
+            new Quaternion().setFromUnitVectors(
+                UP,
+                new Vector3(-east, 1, -south).normalize(),
+            ),
+            new Vector3(size, size, size),
+        );
+    }
+}
+
+function colored(shape: BufferGeometry, name: string | number): BufferGeometry {
+    const { r, g, b } = new Color(name);
+    const { count } = shape.attributes.position;
+    const colors = Float32Array.from(
+        { length: count * 3 },
+        (_, i) => [r, g, b][i % 3],
+    );
+
+    return shape.setAttribute('color', new BufferAttribute(colors, 3));
+}
+
+/** Two bars across each other. The dark ones come first, so they lie below. */
+function crossShape(): BufferGeometry {
+    const bars = [
+        { length: 3, width: 0.85, color: SOOT },
+        { length: 2.7, width: 0.5, color: TALLOW },
+    ].flatMap(({ length, width, color }) =>
+        [1, -1].map((side) =>
+            colored(new PlaneGeometry(length, width), color).rotateZ(
+                (side * Math.PI) / 4,
+            ),
+        ),
+    );
+
+    return mergeGeometries(bars).rotateX(-Math.PI / 2);
+}

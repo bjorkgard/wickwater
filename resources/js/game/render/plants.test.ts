@@ -19,6 +19,7 @@ import type { Files } from './look.js';
 import { createPlants, plantsIn, plantSquaresOf } from './plants';
 import type { Kind, Plant, PlantMesh } from './plants';
 import { createTerrain } from './terrain';
+import { RoadPicture } from './roads';
 import { Water } from './water';
 
 // Node cannot load pictures or draw them, and no test here looks at one.
@@ -207,7 +208,14 @@ describe('the drawn plants', () => {
     const build = (calm = false) => {
         const ground = new Ground(testValley(size));
 
-        return createPlants(ground, new Water(ground), files(), calm, rest);
+        return createPlants(
+            ground,
+            new Water(ground),
+            files(),
+            calm,
+            rest,
+            new RoadPicture(ground),
+        );
     };
 
     it('switch once at the border distance, not back and forth', async () => {

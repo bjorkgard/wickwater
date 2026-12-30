@@ -14,6 +14,7 @@ import {
 import type { PerspectiveCamera } from 'three';
 import { DROP, SPACING } from './ground';
 import type { Ground } from './ground';
+import type { FlagMeshes } from './roads';
 
 /** Pixels a press may move and still be a click. */
 const CLICK_REACH = 5;
@@ -25,15 +26,15 @@ const STRIP = 3 * 1024;
 const TURNS = 48;
 
 /** Meters a marker lies above the surface, so the land does not cut it. */
-const LIFT = 0.15;
+export const LIFT = 0.15;
 
 /** Markers get one size larger for each of these meters, or they would fade. */
-const GROW_EVERY = 130;
+export const GROW_EVERY = 130;
 
 /** Meters that the triangles of a bank may lie below the drawn water. */
 const BANK_DIP = 0.1;
 
-const TALLOW = '#FFF0CF';
+export const TALLOW = '#FFF0CF';
 const SOOT = '#1B1614';
 
 const raycaster = new Raycaster();
@@ -98,13 +99,15 @@ function stripsOf(square: Mesh): Mesh[] {
 
 /**
  * The node nearest to what is seen at a point of the picture, or -1 when that
- * is the sky or lies outside the map. The point goes from -1 to 1 both ways.
+ * is the sky or lies outside the map. A flag belongs to its own node, whatever
+ * land is behind it. The point goes from -1 to 1 both ways.
  */
 export function pickNode(
     point: Vector2,
     eye: PerspectiveCamera,
     squares: Mesh[],
     ground: Ground,
+    flags: Pick<FlagMeshes, 'hit'>,
 ): number {
     raycaster.setFromCamera(point, eye);
     const [hit] = raycaster.intersectObjects(
@@ -115,6 +118,16 @@ export function pickNode(
             .flatMap(stripsOf),
         false,
     );
+
+    const flag = flags.hit(raycaster.ray);
+
+    if (
+        flag &&
+        (!hit || flag.point.distanceTo(eye.position) < hit.distance) &&
+        !isHiddenOutside(eye.position, flag.point, ground)
+    ) {
+        return flag.node;
+    }
 
     return hit && !isHiddenOutside(eye.position, hit.point, ground)
         ? ground.nearestNode(hit.point.x, hit.point.z)
@@ -153,8 +166,13 @@ export interface PickingOptions {
     eye: PerspectiveCamera;
     ground: Ground;
     terrain: Mesh[];
-    onPick: (node: number) => void;
+    flags: FlagMeshes;
+    onPick: (node: number, by: PickedBy) => void;
+    /** A mouse or pen now points at this node. The camera alone never tells. */
+    onHover: (node: number) => void;
 }
+
+export type PickedBy = 'mouse' | 'touch' | 'key';
 
 /** Follows pointer and keys, tells clicks from drags, and draws two markers. */
 export class Picking {
@@ -168,10 +186,12 @@ export class Picking {
     private hasPointerMoved = false;
     private readonly seenFrom = new Matrix4();
     private hovered = -1;
+    /** What `onHover` heard since the pointer came in. */
+    private told = -1;
     private marked = -1;
     private press: Vector2 | null = null;
     /** A click that waits for the next frame. */
-    private click: Vector2 | null = null;
+    private click: { at: Vector2; by: PickedBy } | null = null;
     private readonly listeners = new AbortController();
 
     constructor(private readonly options: PickingOptions) {
@@ -215,7 +235,9 @@ export class Picking {
             'pointerup',
             (event) => {
                 if (event.isPrimary && isClick(event)) {
-                    this.click = at(event);
+                    const by =
+                        event.pointerType === 'touch' ? 'touch' : 'mouse';
+                    this.click = { at: at(event), by };
                 }
 
                 this.press = null;
@@ -230,10 +252,13 @@ export class Picking {
             'keydown',
             (event) => {
                 if (event.key === 'Enter') {
-                    this.click = new Vector2(
-                        canvas.clientWidth / 2,
-                        canvas.clientHeight / 2,
-                    );
+                    this.click = {
+                        at: new Vector2(
+                            canvas.clientWidth / 2,
+                            canvas.clientHeight / 2,
+                        ),
+                        by: 'key',
+                    };
                 }
             },
             { signal },
@@ -242,6 +267,7 @@ export class Picking {
             'pointerleave',
             () => {
                 this.pointer = null;
+                this.told = -1;
                 this.hasPointerMoved = true;
             },
             { signal },
@@ -254,6 +280,16 @@ export class Picking {
 
         if (this.hasPointerMoved || !this.seenFrom.equals(matrixWorld)) {
             this.hovered = this.pointer ? this.nodeAt(this.pointer) : -1;
+
+            if (
+                this.hasPointerMoved &&
+                this.hovered !== -1 &&
+                this.hovered !== this.told
+            ) {
+                this.told = this.hovered;
+                this.options.onHover(this.hovered);
+            }
+
             this.hasPointerMoved = false;
             this.seenFrom.copy(matrixWorld);
         }
@@ -262,11 +298,12 @@ export class Picking {
         this.mark.show(this.marked, position);
 
         if (this.click) {
-            const node = this.nodeAt(this.click);
+            const { at, by } = this.click;
+            const node = this.nodeAt(at);
             this.click = null;
 
             if (node !== -1) {
-                this.options.onPick(node);
+                this.options.onPick(node, by);
             }
         }
     }
@@ -283,7 +320,7 @@ export class Picking {
     }
 
     private nodeAt({ x, y }: Vector2): number {
-        const { canvas, eye, ground } = this.options;
+        const { canvas, eye, ground, flags } = this.options;
 
         return pickNode(
             new Vector2(
@@ -293,6 +330,7 @@ export class Picking {
             eye,
             this.squares,
             ground,
+            flags,
         );
     }
 }

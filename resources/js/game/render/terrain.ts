@@ -23,6 +23,7 @@ import {
 import type { Ground } from './ground';
 import { color, surface } from './look.js';
 import type { Files } from './look.js';
+import { ROAD_PARS, RoadPicture } from './roads';
 import { Water, worn } from './water';
 
 export { DROP };
@@ -88,9 +89,10 @@ export async function createTerrain(
     rest: Rest,
     onPart: () => void,
     water = new Water(ground),
+    roads = new RoadPicture(ground),
 ): Promise<LandMesh[]> {
     const meshes: LandMesh[] = [];
-    const land = landMaterial(ground, files);
+    const land = landMaterial(ground, files, roads);
     const kinds = await kindsOf(ground.map, rest);
     const add = (
         geometry: BufferGeometry,
@@ -665,16 +667,21 @@ export function harborPosts(ground: Ground, files: Files): PostMesh[] {
  * Grass that turns to dry grass, mud, rock and snow by kind and by slope. The
  * rare kinds have a part of the shader that other maps leave out.
  */
-function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
+function landMaterial(
+    ground: Ground,
+    files: Files,
+    roads: RoadPicture,
+): MeshStandardMaterial {
     const rare = hasRare(ground.map);
 
-    return surface(files, 'sparse_grass', {
+    const material = surface(files, 'sparse_grass', {
         metres: 3.2,
         bump: 1.1,
         vary: 0.5,
         key: rare ? 'rare land' : 'land',
         uniforms: {
             uMap: { value: new Vector2(ground.width, ground.depth) },
+            ...roads.uniforms,
             tRock: { value: color(files, 'rock_face_03') },
             tMud: { value: color(files, 'brown_mud_leaves_01') },
             tDry: { value: color(files, 'withered_grass') },
@@ -692,9 +699,10 @@ function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
                 'vKind = aKind; vAbove = aAbove;' +
                 (rare ? 'vRare = aRare;' : ''),
             pars:
-                'varying vec4 vKind; varying float vAbove; uniform vec2 uMap; uniform sampler2D tRock, tMud, tDry;' +
+                'varying vec4 vKind; varying float vAbove; uniform vec2 uMap; uniform sampler2D tRock, tMud, tDry; float gRoad = 0.;' +
+                ROAD_PARS +
                 (rare ? RARE_PARS : ''),
-            norm: rare ? RARE_NORMAL : '',
+            norm: (rare ? RARE_NORMAL : '') + 'ny.xy *= 1. - gRoad * .5;',
             color: `{
                 float n = vn(vWp.xz * .05) * .6 + vn(vWp.xz * .4) * .4, up = normalize(vWn).y;
                 float big = smoothstep(0., 300., length(max(vec2(0.), max(-vWp.xz, vWp.xz - uMap))));
@@ -724,12 +732,44 @@ function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
                     g = mix(g, vec3(.48, .495, .515), smoothstep(.25, .8, snow + (grain - .32) * 1.1));
                 }
                 ${rare ? RARE_COLOR : ''}
+                ${roadColor(rare)}
                 g *= mix(.42, 1., smoothstep(-.1, .5, vAbove + (n - .5) * .3));
                 diffuseColor.rgb = g;
             }`,
         },
     });
+    const compile = material.onBeforeCompile.bind(material);
+    material.onBeforeCompile = (shader, renderer) => {
+        compile(shader, renderer);
+        shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <lights_physical_fragment>',
+            `#include <lights_physical_fragment>
+            // Seen from low, the sky mirrored in dark earth would turn it gray.
+            material.specularColor *= 1. - gRoad;
+            material.specularColorBlended *= 1. - gRoad;
+            material.specularF90 *= 1. - gRoad;`,
+        );
+    };
+
+    return material;
 }
+
+// Trodden earth, and crushed stone where a road crosses rock.
+const roadColor = (rare: boolean) => `
+float way = fromRoad(vWp.xz);
+if (way < 1.) {
+    // Meters that a pixel covers. A road fades far away, before it flickers.
+    float across = (abs(gX.x) + abs(gX.z) + abs(gY.x) + abs(gY.z)) / uM.x, soft = .08 + across * .3;
+    // Grass creeps in from the sides.
+    float side = .5 + (speck - .5) * .55;
+    gRoad = smoothstep(side + soft, side - soft, way) * smoothstep(6., 2.5, across);
+    float packed = smoothstep(.45, .1, way + (n - .5) * .3);
+    // Peat. The scan gives only light and dark, because its leaves are red and green.
+    vec3 earth = vec3(.50, .33, .21) * dot(tri(tMud).rgb, vec3(.33)) * mix(.6, 1.15, packed);
+    float hard = smoothstep(.4, .7, ${rare ? 'max(vKind.y, vRare.x)' : 'vKind.y'});
+    if (hard > 0.) earth = mix(earth, textureGrad(tRock, gP.xz * 3., gX.xz * 3., gY.xz * 3.).rgb * mix(vec3(1., 1.4, 2.1), vec3(1.4, 1.95, 2.9), packed), hard);
+    g = mix(g, earth, gRoad);
+}`;
 
 const RARE_PARS = `
 varying vec4 vRare; uniform sampler2D tSand, tClay, tBurnt;

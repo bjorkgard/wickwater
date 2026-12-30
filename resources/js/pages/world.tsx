@@ -1,13 +1,20 @@
 import { Head, usePage } from '@inertiajs/react';
-import { TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import type { ComponentProps, ReactNode, RefObject } from 'react';
+import { ArrowRight, TriangleAlert } from 'lucide-react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import type { PickedBy } from '@/game/render/picking';
 import type { WorldView } from '@/game/render/world-view';
 import type { Command } from '@/game/sim/engine';
+import { neighbour } from '@/game/sim/map';
 import type { GameMap } from '@/game/sim/map';
-import { flagRefusal, unflagRefusal } from '@/game/sim/roads';
-import type { Flags, RuleRefusal } from '@/game/sim/roads';
+import {
+    findRoad,
+    flagRefusal,
+    roadOwner,
+    unflagRefusal,
+} from '@/game/sim/roads';
+import type { Flags, Network, Roads, RuleRefusal } from '@/game/sim/roads';
 import { openSim } from '@/game/worker/client';
 import type { Sim } from '@/game/worker/client';
 import type { Snapshot, Speed } from '@/game/worker/runner';
@@ -34,6 +41,15 @@ const SEED = 1;
 /** Until players exist, the visitor is the first one. */
 const PLAYER = 0;
 
+/** The one main action. */
+const LIT = 'bg-wick text-soot hover:bg-wick';
+
+/**
+ * Words get a row of their own where there is little room, or longer ones would
+ * move the picture under the pointer.
+ */
+const SAYS = 'basis-full lg:basis-auto';
+
 /** Milliseconds in which two clicks on one button count as one. */
 const DOUBLE_CLICK = 500;
 
@@ -46,7 +62,40 @@ const WHY_NOT: Record<RuleRefusal, string> = {
     'flag is too close': 'Too close to another flag',
     'flag is not here': 'There is no flag here',
     'flag is not yours': 'This flag belongs to another player',
+    'flag is in the way': 'A flag is in the way',
+    'road is in the way': 'Another road is in the way',
+    'road is not here': 'There is no road here',
+    'road is not yours': 'This road belongs to another player',
+    'road is too short': 'A road needs at least 2 steps',
+    'road is too long': 'That is too far away for one road',
+    'road is too steep': 'Too steep here',
+    'road crosses itself': 'A road cannot cross itself',
+    'road leaves the map': 'The map ends here',
 };
+
+/** What is different when a road was asked for. */
+const WHY_NO_ROAD: Record<RuleRefusal, string> = {
+    ...WHY_NOT,
+    'node is in water': 'Water is in the way',
+    'ground is not firm': 'Marsh, snow or lava is in the way',
+    'flag is not here': 'The flag where the road starts is gone',
+};
+
+/** In the order of the `neighbour` directions. */
+const DIRECTIONS = [
+    'East',
+    'South-east',
+    'South-west',
+    'West',
+    'North-west',
+    'North-east',
+];
+
+/** A road that the visitor is planning. At first it ends where it starts. */
+interface Plan {
+    start: number;
+    end: number;
+}
 
 type PictureState =
     | { is: 'opening'; progress?: string }
@@ -75,16 +124,22 @@ export default function World() {
 
 function Valley({ world }: { world: Choice }) {
     const frameRef = useRef<HTMLDivElement>(null);
+    const spotRef = useRef<HTMLDivElement>(null);
     const simRef = useRef<Sim>(null);
-    /** The node of every command so far. Its place in the list is its seq. */
-    const ordered = useRef<number[]>([]);
+    /** Every command so far. Its place in the list is its seq. */
+    const ordered = useRef<{ type: Command['type']; shownAt: number }[]>([]);
+    const lastClick = useRef(-Infinity);
     const [map, setMap] = useState<GameMap | null>(null);
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
     const [flags, setFlags] = useState<Flags | null>(null);
+    const [roads, setRoads] = useState<Roads | null>(null);
+    const [plan, setPlan] = useState<Plan | null>(null);
+    /** How far the view is turned, in radians. */
+    const [turn, setTurn] = useState(0);
     /** Why the last refused command of this player failed, and where. */
     const [refused, setRefused] = useState<{
         node: number;
-        reason: RuleRefusal;
+        why: string;
     } | null>(null);
     const [speed, setSpeed] = useState<Speed>(1);
     const [fingerprint, setFingerprint] = useState('');
@@ -94,6 +149,85 @@ function Valley({ world }: { world: Choice }) {
         is: 'opening',
     });
     const [attempt, setAttempt] = useState(0);
+
+    const picked = snapshot?.marks[PLAYER] ?? -1;
+    const network = map && flags && roads ? { map, flags, roads } : null;
+    const road =
+        network && plan
+            ? findRoad(network, PLAYER, plan.start, plan.end)
+            : null;
+
+    /** A refusal of the command is shown while the node `shownAt` is picked. */
+    const order = (
+        type: Command['type'],
+        node: number,
+        { steps, shownAt = node }: { steps?: number[]; shownAt?: number } = {},
+    ) => {
+        const seq = ordered.current.push({ type, shownAt }) - 1;
+        setRefused(null);
+        simRef.current?.send({
+            type: 'command',
+            command: { player: PLAYER, seq, type, node, steps },
+        });
+    };
+
+    const endPlan = () => {
+        // The button that has the focus goes away, so the row takes it.
+        if (spotRef.current?.contains(document.activeElement)) {
+            spotRef.current.focus();
+        }
+
+        setPlan(null);
+    };
+
+    /** Builds the planned road to this end, or shows why it cannot be. */
+    const build = (end: number) => {
+        if (!network || !plan) {
+            return;
+        }
+
+        const found = findRoad(network, PLAYER, plan.start, end);
+
+        if ('steps' in found) {
+            order('road', plan.start, { steps: found.steps, shownAt: end });
+            // The next road can go on from there.
+            order('mark', end);
+            endPlan();
+        } else {
+            setPlan({ ...plan, end });
+        }
+    };
+
+    /**
+     * A click that is not the second half of a double click. The buttons change
+     * under the pointer, so that half would undo the first one. Keys have no
+     * detail and always count.
+     */
+    const isNewClick = ({ detail, timeStamp }: MouseEvent) => {
+        const waited = timeStamp - lastClick.current;
+        lastClick.current = timeStamp;
+
+        return detail === 0 || waited > DOUBLE_CLICK;
+    };
+
+    const onPick = useEffectEvent((node: number, by: PickedBy) => {
+        if (!plan) {
+            order('mark', node);
+        } else if (by === 'touch') {
+            // A finger cannot show the way first, so it has its own buttons.
+            setPlan({ ...plan, end: node });
+        } else {
+            build(by === 'key' ? plan.end : node);
+        }
+    });
+
+    const onHover = useEffectEvent((node: number) => {
+        if (plan) {
+            setPlan({ ...plan, end: node });
+        }
+    });
+
+    const onEscape = useEffectEvent(endPlan);
 
     useEffect(() => {
         const sim = openSim((reply) => {
@@ -108,12 +242,18 @@ function Valley({ world }: { world: Choice }) {
                         setFlags(reply.flags);
                     }
 
+                    if (reply.roads) {
+                        setRoads(reply.roads);
+                    }
+
                     break;
                 case 'event':
                     if (reply.player === PLAYER) {
+                        const { type, shownAt } = ordered.current[reply.seq];
+                        const words = type === 'road' ? WHY_NO_ROAD : WHY_NOT;
                         setRefused({
-                            node: ordered.current[reply.seq],
-                            reason: reply.reason,
+                            node: shownAt,
+                            why: words[reply.reason],
                         });
                     }
 
@@ -152,7 +292,7 @@ function Valley({ world }: { world: Choice }) {
         canvas.tabIndex = 0;
         canvas.role = 'application';
         canvas.ariaLabel =
-            'The valley. Arrow keys move the view, Enter picks the spot in the middle.';
+            'The valley. Arrow keys move the view. Enter picks the spot in the middle, or builds the planned road.';
         frame.prepend(canvas);
 
         let isGone = false;
@@ -188,10 +328,9 @@ function Valley({ world }: { world: Choice }) {
                             setPictureState({ is: 'lost' });
                         }
                     },
-                    onPick: (node) => {
-                        setRefused(null);
-                        order(simRef.current, ordered, 'mark', node);
-                    },
+                    onPick,
+                    onHover,
+                    onTurn: setTurn,
                 });
 
                 if (isGone) {
@@ -226,15 +365,51 @@ function Valley({ world }: { world: Choice }) {
     useEffect(() => {
         if (picture && snapshot) {
             picture.setWind(snapshot.wind);
-            picture.setMark(snapshot.marks[PLAYER]);
         }
     }, [picture, snapshot]);
+
+    useEffect(() => {
+        picture?.setMark(plan ? plan.end : picked);
+    }, [picture, plan, picked]);
 
     useEffect(() => {
         if (picture && flags) {
             picture.setFlags(flags);
         }
     }, [picture, flags]);
+
+    useEffect(() => {
+        if (picture && flags && roads) {
+            picture.setRoads(flags, roads);
+        }
+    }, [picture, flags, roads]);
+
+    useEffect(() => {
+        if (!plan || !road || plan.start === plan.end) {
+            picture?.setPreview(null);
+        } else {
+            picture?.setPreview(
+                'steps' in road ? { ...road, start: plan.start } : road,
+            );
+        }
+    }, [picture, plan, road]);
+
+    const isPlanning = plan !== null;
+
+    useEffect(() => {
+        if (!isPlanning) {
+            return;
+        }
+
+        const listen = ({ key }: KeyboardEvent) => {
+            if (key === 'Escape') {
+                onEscape();
+            }
+        };
+        window.addEventListener('keydown', listen);
+
+        return () => window.removeEventListener('keydown', listen);
+    }, [isPlanning]);
 
     const changeSpeed = (next: Speed) => {
         simRef.current?.send({ type: 'speed', speed: next });
@@ -246,7 +421,7 @@ function Valley({ world }: { world: Choice }) {
         setAttempt(attempt + 1);
     };
 
-    const picked = snapshot?.marks[PLAYER] ?? -1;
+    const isOpen = pictureState.is === 'open' && !hasFailed;
 
     return (
         <main className="flex h-dvh flex-col bg-deepwater text-[18px] text-tallow">
@@ -262,27 +437,56 @@ function Valley({ world }: { world: Choice }) {
             </div>
             <section
                 aria-label="Test controls"
-                className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-shallows bg-glaze px-4 py-3 text-[15px]"
+                className="relative flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-shallows bg-glaze px-4 py-3 text-[15px]"
             >
-                {/* Always one full row, or the picture would change its size at every click. */}
+                {/* Always one full row, and two on a small screen, or the picture
+                    would change its size at every click. */}
                 <div
+                    ref={spotRef}
                     role="group"
-                    aria-label="Picked spot"
-                    className="flex min-h-11 basis-full items-center gap-3"
+                    aria-label={plan ? 'New road' : 'Picked spot'}
+                    tabIndex={-1}
+                    className="flex min-h-20 basis-full flex-wrap items-center gap-3 outline-none lg:min-h-11"
                 >
-                    {map && flags && pictureState.is === 'open' && (
+                    {network && isOpen && !plan && (
                         <SpotActions
-                            map={map}
-                            flags={flags}
+                            network={network}
                             node={picked}
                             refused={
-                                refused?.node === picked ? refused.reason : null
+                                refused?.node === picked ? refused.why : null
                             }
-                            disabled={hasFailed}
-                            onOrder={(type) => {
-                                setRefused(null);
-                                order(simRef.current, ordered, type, picked);
+                            isNewClick={isNewClick}
+                            onOrder={(type) => order(type, picked)}
+                            onPlan={() =>
+                                setPlan({ start: picked, end: picked })
+                            }
+                        />
+                    )}
+                    {network && isOpen && plan && road && (
+                        <RoadActions
+                            says={
+                                plan.start === plan.end
+                                    ? 'Choose where the road ends'
+                                    : 'steps' in road
+                                      ? `Road of ${road.steps.length} steps`
+                                      : WHY_NO_ROAD[road.reason]
+                            }
+                            canBuild={'steps' in road}
+                            turn={turn}
+                            isNewClick={isNewClick}
+                            onMove={(direction) => {
+                                const end = neighbour(
+                                    network.map.size,
+                                    plan.end,
+                                    direction,
+                                );
+                                setPlan({
+                                    ...plan,
+                                    end: end === -1 ? plan.end : end,
+                                });
                             }}
+                            onBuild={() => build(plan.end)}
+                            onCancel={endPlan}
                         />
                     )}
                 </div>
@@ -325,67 +529,53 @@ function Valley({ world }: { world: Choice }) {
                         {picked === -1 ? 'None' : picked}
                     </Fact>
                 </dl>
+                {flags && isOpen && !plan && (
+                    <OwnFlags
+                        flags={flags}
+                        onReach={(node) => {
+                            order('mark', node);
+                            picture?.lookAt(node);
+                        }}
+                        onPlan={(node) => setPlan({ start: node, end: node })}
+                    />
+                )}
             </section>
         </main>
     );
 }
 
-function order(
-    sim: Sim | null,
-    ordered: RefObject<number[]>,
-    type: Command['type'],
-    node: number,
-): void {
-    const seq = ordered.current.push(node) - 1;
-    sim?.send({
-        type: 'command',
-        command: { player: PLAYER, seq, type, node },
-    });
-}
-
 /** What can be done at the picked node, or why nothing can. */
 function SpotActions({
-    map,
-    flags,
+    network,
     node,
     refused,
-    disabled,
+    isNewClick,
     onOrder,
+    onPlan,
 }: {
-    map: GameMap;
-    flags: Flags;
+    network: Network;
     node: number;
-    refused: RuleRefusal | null;
-    disabled: boolean;
-    onOrder: (type: 'flag' | 'unflag') => void;
+    refused: string | null;
+    isNewClick: (event: MouseEvent) => boolean;
+    onOrder: (type: 'flag' | 'unflag' | 'unroad') => void;
+    onPlan: () => void;
 }) {
-    const lastClick = useRef(-Infinity);
-    const isPicked = node !== -1;
-    const hasFlag = isPicked && flags[node] !== -1;
-    let reason: RuleRefusal | null = null;
-
-    if (isPicked) {
-        reason = hasFlag
-            ? unflagRefusal(flags, PLAYER, node)
-            : flagRefusal(map, flags, node);
+    if (node === -1) {
+        return <p role="status">Pick a spot to place a flag</p>;
     }
 
-    const said = refused ?? reason;
+    const hasFlag = network.flags[node] !== -1;
+    const reason = hasFlag
+        ? unflagRefusal(network.flags, PLAYER, node)
+        : flagRefusal(network, PLAYER, node);
 
     return (
         <>
-            {isPicked && !reason && (
+            {!reason && (
                 <QuietButton
-                    className={hasFlag ? '' : 'bg-wick text-soot hover:bg-wick'}
-                    disabled={disabled}
-                    onClick={({ detail, timeStamp }) => {
-                        const waited = timeStamp - lastClick.current;
-                        lastClick.current = timeStamp;
-
-                        // The button changes under the pointer, so the second
-                        // half of a double click would undo the first. Keys
-                        // have no detail and always count.
-                        if (detail === 0 || waited > DOUBLE_CLICK) {
+                    className={hasFlag ? '' : LIT}
+                    onClick={(event) => {
+                        if (isNewClick(event)) {
                             onOrder(hasFlag ? 'unflag' : 'flag');
                         }
                     }}
@@ -393,13 +583,136 @@ function SpotActions({
                     {hasFlag ? 'Remove flag' : 'Place flag'}
                 </QuietButton>
             )}
-            <p role="status">
-                {isPicked
-                    ? said && WHY_NOT[said]
-                    : 'Pick a spot to place a flag'}
+            {hasFlag && !reason && (
+                <QuietButton
+                    className={LIT}
+                    onClick={(event) => {
+                        if (isNewClick(event)) {
+                            onPlan();
+                        }
+                    }}
+                >
+                    Build road
+                </QuietButton>
+            )}
+            {roadOwner(network, node) === PLAYER && (
+                <QuietButton
+                    onClick={(event) => {
+                        if (isNewClick(event)) {
+                            onOrder('unroad');
+                        }
+                    }}
+                >
+                    Remove road
+                </QuietButton>
+            )}
+            <p role="status" className={SAYS}>
+                {refused ?? (reason && WHY_NOT[reason])}
             </p>
         </>
     );
+}
+
+/** Moves the end of a planned road, and builds it or gives it up. */
+function RoadActions({
+    says,
+    canBuild,
+    turn,
+    isNewClick,
+    onMove,
+    onBuild,
+    onCancel,
+}: {
+    says: string;
+    canBuild: boolean;
+    turn: number;
+    isNewClick: (event: MouseEvent) => boolean;
+    onMove: (direction: number) => void;
+    onBuild: () => void;
+    onCancel: () => void;
+}) {
+    return (
+        <>
+            <div
+                role="group"
+                aria-label="Move the end of the road"
+                className="flex gap-1"
+            >
+                {DIRECTIONS.map((name, i) => (
+                    <QuietButton
+                        key={name}
+                        aria-label={name}
+                        title={name}
+                        // The keyboard goes on where the road does.
+                        autoFocus={i === 0}
+                        onClick={() => onMove(i + 1)}
+                    >
+                        <ArrowRight
+                            aria-hidden
+                            className="size-6"
+                            // It points where the end will go on the screen.
+                            style={{
+                                rotate: `${(i * Math.PI) / 3 + turn}rad`,
+                            }}
+                        />
+                    </QuietButton>
+                ))}
+            </div>
+            <QuietButton
+                className={LIT}
+                disabled={!canBuild}
+                onClick={(event) => {
+                    if (isNewClick(event)) {
+                        onBuild();
+                    }
+                }}
+            >
+                Build
+            </QuietButton>
+            <QuietButton
+                onClick={(event) => {
+                    if (isNewClick(event)) {
+                        onCancel();
+                    }
+                }}
+            >
+                Cancel
+            </QuietButton>
+            <p role="status" className={SAYS}>
+                {says}
+            </p>
+        </>
+    );
+}
+
+/**
+ * Lets the keyboard go from flag to flag. Each button is seen only while it has
+ * the focus, and lies over the picture, so nothing moves.
+ */
+function OwnFlags({
+    flags,
+    onReach,
+    onPlan,
+}: {
+    flags: Flags;
+    onReach: (node: number) => void;
+    onPlan: (node: number) => void;
+}) {
+    const nodes = [...flags.keys()].filter((node) => flags[node] === PLAYER);
+
+    return nodes.map((node, i) => (
+        <QuietButton
+            key={node}
+            className={cn(
+                'sr-only focus:not-sr-only focus:absolute focus:right-4 focus:bottom-full focus:mb-4 focus:h-11 focus:px-4',
+                LIT,
+            )}
+            onFocus={() => onReach(node)}
+            onClick={() => onPlan(node)}
+        >
+            Build a road from flag {i + 1} of {nodes.length}
+        </QuietButton>
+    ));
 }
 
 function canDraw(): boolean {

@@ -6,14 +6,16 @@ import {
 } from 'three';
 import type { Wind } from '../sim/engine';
 import type { GameMap } from '../sim/map';
-import type { Flags } from '../sim/roads';
+import type { Flags, Roads } from '../sim/roads';
 import { MapCamera } from './camera';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
 import { Picking } from './picking';
+import type { PickedBy } from './picking';
 import { createPlants } from './plants';
 import { Quality } from './quality';
-import { FlagMeshes } from './roads';
+import { FlagMeshes, RoadPicture, RoadPreview } from './roads';
+import type { Preview } from './roads';
 import { createTerrain, harborPosts, partsOf, simplifyFar } from './terrain';
 import { Water } from './water';
 
@@ -25,6 +27,9 @@ const SHADOW_STEP = 40;
 
 /** Milliseconds after opening in which slow frames do not lower quality. */
 const SETTLE = 4000;
+
+/** Smaller turns of the view are not told. */
+const TURN_STEP = Math.PI / 12;
 
 /** Milliseconds of building before the page gets a turn. */
 const WORK_SLICE = 8;
@@ -39,7 +44,14 @@ export interface WorldViewOptions {
      */
     onLost: () => void;
     /** The visitor picked a node by mouse, finger or keyboard. */
-    onPick: (node: number) => void;
+    onPick: (node: number, by: PickedBy) => void;
+    /** A mouse or pen now points at this node. */
+    onHover: (node: number) => void;
+    /**
+     * The view has turned: by how much a direction on the map is turned on the
+     * screen, in radians clockwise. It also tells how it opens.
+     */
+    onTurn: (turn: number) => void;
 }
 
 export interface WorldView {
@@ -48,6 +60,11 @@ export interface WorldView {
     setMark: (node: number) => void;
     /** The flags to draw. */
     setFlags: (flags: Flags) => void;
+    /** The roads to draw, and the flags where they end. */
+    setRoads: (flags: Flags, roads: Roads) => void;
+    setPreview: (preview: Preview | null) => void;
+    /** Moves the view to a node. */
+    lookAt: (node: number) => void;
     /** Kept up to date while the view runs. */
     stats: {
         fps: number;
@@ -69,7 +86,7 @@ export interface WorldView {
 export async function createWorldView(
     canvas: HTMLCanvasElement,
     map: GameMap,
-    { calm, onProgress, onLost, onPick }: WorldViewOptions,
+    { calm, onProgress, onLost, onPick, onHover, onTurn }: WorldViewOptions,
 ): Promise<WorldView> {
     let done = 0;
     let hasFailed = false;
@@ -98,6 +115,10 @@ export async function createWorldView(
     // Few and small, so they stay as they are at any distance.
     const props = [water.stoneMesh(files), ...harborPosts(ground, files)];
     const flagMeshes = new FlagMeshes(ground, files);
+    const roads = new RoadPicture(ground);
+    // Uploaded and freed together with the scans.
+    files.scans.push(roads.picture);
+    const preview = new RoadPreview(ground);
     let renderer: WebGLRenderer;
     let sun;
     let terrain;
@@ -112,12 +133,14 @@ export async function createWorldView(
                 back: 0.85,
                 map: 4096,
             }),
-            createTerrain(ground, files, rest, onPart, water),
-            createPlants(ground, water, files, calm, rest).then((built) => {
-                onPart();
+            createTerrain(ground, files, rest, onPart, water, roads),
+            createPlants(ground, water, files, calm, rest, roads).then(
+                (built) => {
+                    onPart();
 
-                return built;
-            }),
+                    return built;
+                },
+            ),
             files.ready(),
         ]);
         renderer = new WebGLRenderer({
@@ -158,10 +181,13 @@ export async function createWorldView(
         eye: camera,
         ground,
         terrain,
+        flags: flagMeshes,
         onPick,
+        onHover,
     });
-    scene.add(...picking.markers, flagMeshes.group);
+    scene.add(...picking.markers, ...preview.meshes, flagMeshes.group);
     let shadowReach = 0;
+    let turn = NaN;
     const move = () => {
         view.update();
         const reach =
@@ -175,6 +201,17 @@ export async function createWorldView(
         }
 
         sun.follow(view.target);
+
+        const { x, z } = camera.position;
+        const turned =
+            Math.round(
+                Math.atan2(x - view.target.x, z - view.target.z) / TURN_STEP,
+            ) * TURN_STEP;
+
+        if (turned !== turn) {
+            turn = turned;
+            onTurn(turn);
+        }
     };
     move();
 
@@ -260,6 +297,7 @@ export async function createWorldView(
         simplifyFar(terrain, camera.position);
         plants.update(camera.position, now);
         picking.update();
+        preview.update(camera.position);
         look.render();
         stats.frames++;
         stats.drawCalls = renderer.info.render.calls;
@@ -284,6 +322,9 @@ export async function createWorldView(
         setWind: (wind) => plants.setWind(wind),
         setMark: (node) => picking.setMark(node),
         setFlags: (flags) => flagMeshes.show(flags),
+        setRoads: (flags, all) => roads.show(flags, all),
+        setPreview: (road) => preview.show(road),
+        lookAt: (node) => view.lookAt(node),
         stats,
         dispose: () => {
             canvas.removeEventListener('webglcontextlost', lose);
@@ -300,6 +341,7 @@ export async function createWorldView(
 
             plants.dispose();
             flagMeshes.dispose();
+            preview.dispose();
 
             for (const mesh of props) {
                 mesh.geometry.dispose();

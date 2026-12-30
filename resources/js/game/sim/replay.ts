@@ -7,7 +7,8 @@ const command = (
     seq: number,
     node: number,
     type: Command['type'] = 'mark',
-): Command => ({ tick, player, seq, type, node });
+    steps?: number[],
+): Command => ({ tick, player, seq, type, node, ...(steps && { steps }) });
 
 /** One fixed game, played on the test valley of this size. */
 export const REPLAY: {
@@ -30,6 +31,15 @@ export const REPLAY: {
         command(100, 2, 2, 7016, 'flag'),
         command(100, 3, 2, 8240, 'flag'),
         command(200, 2, 3, 7016, 'unflag'),
+        command(300, 0, 4, 6169, 'road', [1, 1, 1, 1]),
+        command(300, 3, 4, 8240, 'road', [6, 5, 5, 6]),
+        // Splits the road, and then its first half goes.
+        command(310, 0, 5, 6171, 'flag'),
+        command(320, 0, 6, 6170, 'unroad'),
+        // A new road that ends at a flag, and a half that goes with its flag.
+        command(330, 0, 7, 6171, 'road', [5, 4, 3]),
+        command(340, 3, 5, 7984, 'flag'),
+        command(350, 3, 6, 7728, 'unflag'),
         command(1234, 3, 0, 16_000),
         command(5000, 0, 1, 300),
         command(5000, 1, 1, 8200),
@@ -37,6 +47,7 @@ export const REPLAY: {
         // Still waiting when the hash is taken.
         command(10_000, 0, 2, 4321),
         command(10_000, 3, 3, 8240, 'unflag'),
+        command(10_000, 3, 7, 8240, 'road', [2, 2]),
     ],
 };
 
@@ -44,4 +55,4 @@ export const REPLAY: {
  * The hash after `REPLAY.ticks`. Every browser must find the same number. It
  * changes only when a rule, the test valley or the map format is changed.
  */
-export const REPLAY_HASH = 3096939308;
+export const REPLAY_HASH = 3736150424;

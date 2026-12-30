@@ -210,6 +210,8 @@ test('a flag is placed and removed with the keyboard alone', async ({
     await patiently(place).toBeFocused();
 
     await test.step('the page says what the engine refused in its tick', async () => {
+        const { height } = (await page.locator('canvas').boundingBox())!;
+
         // While the game stands still, the same command can be given twice.
         for (const key of ['Tab', 'Enter', 'Shift+Tab', 'Enter', 'Enter']) {
             await page.keyboard.press(key);
@@ -220,6 +222,11 @@ test('a flag is placed and removed with the keyboard alone', async ({
         await page.getByRole('button', { name: 'Normal speed' }).press('Enter');
         await patiently(said).toBeVisible();
         await patiently(remove).toBeVisible();
+        // The words must not move the picture, or the next click would miss.
+        expect(await page.locator('canvas').boundingBox()).toHaveProperty(
+            'height',
+            height,
+        );
     });
 });
 
@@ -302,8 +309,204 @@ test('the sample map draws its new ground from three more scans', async ({
     expect(problems).toEqual([]);
 });
 
+/** Everything a test reads or presses to build a road. */
+const roadParts = (page: Page) => {
+    const button = (name: string) =>
+        page.getByRole('button', { name, exact: true });
+
+    return {
+        button,
+        spotSays: page
+            .getByRole('group', { name: 'Picked spot' })
+            .getByRole('status'),
+        roadSays: page
+            .getByRole('group', { name: 'New road' })
+            .getByRole('status'),
+    };
+};
+
+test('a road is planned, given up, built and removed with the mouse', async ({
+    page,
+}) => {
+    await openValley(page);
+    const { button, spotSays, roadSays } = roadParts(page);
+    const flag = [65, 148] as const;
+    const end = [100, 80] as const;
+
+    await page.mouse.click(...flag);
+    await button('Place flag').click();
+    await button('Build road').click();
+    await patiently(roadSays).toHaveText('Choose where the road ends');
+    await patiently(button('Build')).toBeDisabled();
+    await frames(page, 3);
+    const start = await pickedNode(page).innerText();
+    const empty = await page.locator('canvas').screenshot();
+
+    await test.step('the way follows the pointer, or the page says why there is none', async () => {
+        await page.mouse.move(20, 40);
+        await patiently(roadSays).toHaveText('Water is in the way');
+        await patiently(button('Build')).toBeDisabled();
+        await page.mouse.click(20, 40);
+        await frames(page, 3);
+        await expect(roadSays).toHaveText('Water is in the way');
+
+        await page.mouse.move(...end);
+        await patiently(roadSays).toHaveText('Road of 5 steps');
+        await frames(page, 3);
+        const planned = await page.locator('canvas').screenshot();
+        expect(
+            await page.evaluate(changedPixels, {
+                pictures: [empty, planned].map((png) => png.toString('base64')),
+                // The middle of the way, between the rings at its two ends.
+                left: 105,
+                top: 81,
+                side: 15,
+            }),
+        ).toBeGreaterThan(10);
+    });
+
+    await page.keyboard.press('Escape');
+    await patiently(roadSays).toBeHidden();
+    await expect(pickedNode(page)).toHaveText(start);
+    await expect(button('Remove road')).toBeHidden();
+
+    await button('Build road').click();
+    await frames(page, 3);
+    await page.mouse.move(...end);
+    await patiently(roadSays).toHaveText('Road of 5 steps');
+    await frames(page, 3);
+    await page.mouse.click(...end);
+    await patiently(button('Remove flag')).toBeVisible();
+    // The new flag at the end is picked, so the next road can start there.
+    await patiently(pickedNode(page)).not.toHaveText(start);
+    await patiently(button('Build road')).toBeVisible();
+    await expect(spotSays).toHaveText('');
+
+    // The strip is lower now, and the picture needs a frame to fit again.
+    await frames(page, 3);
+    await page.mouse.click(69, 127);
+    await patiently(button('Remove road')).toBeVisible();
+    await expect(button('Place flag')).toBeVisible();
+    await button('Remove road').click();
+    await patiently(button('Remove road')).toBeHidden();
+    await expect(button('Place flag')).toBeVisible();
+});
+
+test('a road is planned, given up and built with the keyboard alone', async ({
+    page,
+}) => {
+    await openValley(page);
+    const { button, roadSays } = roadParts(page);
+    const press = async (...keys: string[]) => {
+        for (const key of keys) {
+            await page.keyboard.press(key);
+        }
+    };
+    const fromFlag = page.getByRole('button', { name: /^Build a road from/ });
+
+    await press('Tab');
+    await patiently(page.locator('canvas')).toBeFocused();
+    await press('ArrowLeft', 'ArrowLeft', 'ArrowLeft');
+    await press('ArrowDown', 'ArrowDown');
+    await frames(page, 2);
+    await press('Enter');
+    await patiently(button('Place flag')).toBeVisible();
+    await press('Tab', 'Enter');
+    await patiently(button('Remove flag')).toBeFocused();
+
+    // Every own flag comes after the other buttons.
+    await fromFlag.waitFor({ state: 'attached' });
+
+    for (let i = 0; i < 12; i++) {
+        if (await fromFlag.evaluate((el) => el === document.activeElement)) {
+            break;
+        }
+
+        await press('Tab');
+    }
+
+    await patiently(fromFlag).toBeFocused();
+    await expect(fromFlag).toHaveText('Build a road from flag 1 of 1');
+    await press('Enter');
+    await patiently(button('East')).toBeFocused();
+    const start = await pickedNode(page).innerText();
+
+    await press('Tab', 'Tab');
+    await patiently(button('South-west')).toBeFocused();
+    await press('Enter');
+    await patiently(roadSays).toHaveText('Too close to another flag');
+    await press('Enter', 'Enter');
+    await patiently(roadSays).toHaveText('Road of 3 steps');
+    await press('Escape');
+    await patiently(roadSays).toBeHidden();
+    await expect(pickedNode(page)).toHaveText(start);
+
+    // The row took the focus, so the next Tab reaches its first button.
+    await press('Tab', 'Tab');
+    await patiently(button('Build road')).toBeFocused();
+    await press('Enter');
+    await patiently(button('East')).toBeFocused();
+    await press('Tab', 'Tab', 'Enter', 'Enter', 'Enter');
+    await patiently(roadSays).toHaveText('Road of 3 steps');
+
+    // The arrow keys still move the view, and leave the end where it is.
+    const before = await page.locator('canvas').screenshot();
+    await press('ArrowRight');
+    await page.locator('canvas').focus();
+    await press('ArrowRight', 'ArrowRight');
+    await frames(page, 3);
+    const after = await page.locator('canvas').screenshot();
+    expect(after.equals(before)).toBe(false);
+    await expect(roadSays).toHaveText('Road of 3 steps');
+
+    await press('Enter');
+    await patiently(roadSays).toBeHidden();
+    await patiently(pickedNode(page)).not.toHaveText(start);
+    await patiently(button('Remove flag')).toBeVisible();
+});
+
 test.describe('on a touch screen', () => {
     test.use({ hasTouch: true });
+
+    test('a road is planned, given up and built with a finger', async ({
+        page,
+    }) => {
+        await openValley(page);
+        const { button, roadSays } = roadParts(page);
+        await page.touchscreen.tap(65, 148);
+        await button('Place flag').tap();
+        await button('Build road').tap();
+        await patiently(roadSays).toHaveText('Choose where the road ends');
+        const start = await pickedNode(page).innerText();
+
+        for (const name of ['Build', 'Cancel', 'East']) {
+            const { width, height } = (await button(name).boundingBox())!;
+            expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+        }
+
+        // A tap only chooses the end.
+        await frames(page, 3);
+        await page.touchscreen.tap(100, 80);
+        await patiently(roadSays).toHaveText('Road of 5 steps');
+        await button('Cancel').tap();
+        await patiently(roadSays).toBeHidden();
+        await expect(pickedNode(page)).toHaveText(start);
+
+        await page.waitForTimeout(600);
+        await button('Build road').tap();
+        await patiently(roadSays).toHaveText('Choose where the road ends');
+        await frames(page, 3);
+        await page.touchscreen.tap(20, 40);
+        await patiently(roadSays).toHaveText('Water is in the way');
+        await patiently(button('Build')).toBeDisabled();
+        await page.touchscreen.tap(100, 80);
+        await patiently(roadSays).toHaveText('Road of 5 steps');
+        await page.waitForTimeout(600);
+        await button('Build').tap();
+        await patiently(roadSays).toBeHidden();
+        await patiently(pickedNode(page)).not.toHaveText(start);
+        await patiently(button('Remove flag')).toBeVisible();
+    });
 
     test('one finger pans, two zoom, a tap marks', async ({ page }) => {
         await openValley(page);
@@ -470,6 +673,13 @@ test('leaving a map frees all graphics memory', async ({ page }) => {
                 const flags = new Int8Array(128 * 128).fill(-1);
                 flags.set([0, -1, 1, -1, 2, -1, 3], 5000);
                 bench.view.setFlags(flags);
+                // A road between the first two, and both kinds of preview.
+                const roads = new Uint8Array(128 * 128);
+                roads.set([0b1, 0b1001, 0b1000], 5000);
+                bench.view.setRoads(flags, roads);
+                bench.view.setPreview({ start: 5000, steps: [6, 1, 1] });
+                await new Promise(requestAnimationFrame);
+                bench.view.setPreview({ node: 5100 });
                 await new Promise(requestAnimationFrame);
                 const before = { ...bench.memory };
                 const context = document
@@ -637,14 +847,14 @@ test('the water runs downstream, and so do the wakes of its stones', async ({
     }
 });
 
-test('grass and reeds lean with the wind, and grass shrinks far away', async ({
+test('grass and reeds lean with the wind, shrink far away and leave roads free', async ({
     page,
 }) => {
     const server = await serveModules();
 
     try {
         await openCanvas(page, server);
-        const { leans, sizes } = await page.evaluate(drawPlants);
+        const { leans, sizes, onRoads } = await page.evaluate(drawPlants);
 
         for (const { along, aside } of leans) {
             expect(along).toBeGreaterThan(1);
@@ -656,6 +866,11 @@ test('grass and reeds lean with the wind, and grass shrinks far away', async ({
         expect(halfway).toBeLessThan(near * 0.7);
         expect(halfway).toBeGreaterThan(0);
         expect(far).toBe(0);
+
+        for (const { free, inRoad } of onRoads) {
+            expect(free).toBeGreaterThan(100);
+            expect(inRoad).toBe(0);
+        }
     } finally {
         await server.close();
     }
@@ -904,7 +1119,8 @@ async function drawWater() {
 /**
  * Runs in the page: draws one plant from straight above. `leans` tells how many
  * pixels its middle moves along the wind and across it when the wind turns
- * around, `sizes` how many pixels grass covers from ever further away.
+ * around, `sizes` how many pixels grass covers from ever further away, and
+ * `onRoads` how many a plant covers without a road and in the middle of one.
  */
 async function drawPlants() {
     const PIXELS = 256;
@@ -923,6 +1139,23 @@ async function drawPlants() {
     const { Plants } = (await import(
         `${from}/plants.ts`
     )) as typeof import('../../resources/js/game/render/plants');
+    const { RoadPicture } = (await import(
+        `${from}/roads.ts`
+    )) as typeof import('../../resources/js/game/render/roads');
+    const { Ground: Land } = (await import(
+        `${from}/ground.ts`
+    )) as typeof import('../../resources/js/game/render/ground');
+    const { testValley: valley } = (await import(
+        `${from}/../sim/test-valley.ts`
+    )) as typeof import('../../resources/js/game/sim/test-valley');
+    const land = new Land(valley(128));
+    // The plant stands at node 0, where this road starts.
+    const road = new RoadPicture(land);
+    const bits = new Uint8Array(128 * 128);
+    bits.set([0b1, 0b1001, 0b1000]);
+    const ends = new Int8Array(128 * 128).fill(-1);
+    ends.set([0, -1, 0]);
+    road.show(ends, bits);
 
     const renderer = new WebGLRenderer({
         canvas: document.querySelector('canvas')!,
@@ -936,8 +1169,9 @@ async function drawPlants() {
         half: number,
         wind: { direction: number; strength: number },
         height: number,
+        roads = new RoadPicture(land),
     ) => {
-        const plants = new Plants(new Files(() => {}), false);
+        const plants = new Plants(new Files(() => {}), false, roads);
         plants.add({
             pine: [],
             broad: [],
@@ -1008,5 +1242,14 @@ async function drawPlants() {
         (height) => draw('tuft', 1, { direction: 0, strength: 0 }, height).size,
     );
 
-    return { leans, sizes };
+    const onRoads = (['reed', 'tuft'] as const).map((kind) => {
+        const still = { direction: 0, strength: 0 };
+
+        return {
+            free: draw(kind, 1, still, 20).size,
+            inRoad: draw(kind, 1, still, 20, road).size,
+        };
+    });
+
+    return { leans, sizes, onRoads };
 }
