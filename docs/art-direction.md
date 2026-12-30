@@ -2,6 +2,8 @@
 
 Status: **approved 2026-12-29**
 
+> **Partly replaced on 2026-12-30.** These parts no longer apply: lamp oil, the four tribes and their building shapes, beacons that hold the border, and the river as the "Your valley" page. The game now follows [game-design.md](game-design.md), and the logged-in page becomes a coast. Task 0.3.1 in [TODO.md](../TODO.md) rewrites this file for your approval. The realistic look stays.
+
 See it move: open `art-direction-sample.html` through a local server (command at the end).
 
 ## The one idea
