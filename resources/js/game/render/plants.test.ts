@@ -287,6 +287,19 @@ describe('the drawn plants', () => {
         expect(after.some((value, i) => value < before[i] * 0.6)).toBe(true);
     });
 
+    it('are all freed', async () => {
+        const plants = await build();
+        const freed = new Set<unknown>();
+
+        for (const mesh of plants.meshes) {
+            mesh.addEventListener('dispose', () => freed.add(mesh));
+        }
+
+        plants.dispose();
+        expect(freed.size).toBe(plants.meshes.length);
+        expect(freed.size).toBeGreaterThan(0);
+    });
+
     it('bend with the wind, and stand still when the visitor is calm', async () => {
         const windy = await build();
         windy.setWind({ direction: 4, strength: 8 });

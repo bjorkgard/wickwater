@@ -94,6 +94,15 @@ describe('quality steps', () => {
         expect(steps).toEqual([1]);
     });
 
+    it('do not measure across the time in which the window was hidden', () => {
+        const { quality } = counter();
+        const now = run(quality, 0, 60);
+        quality.restart();
+        quality.frame(now + 2000);
+        run(quality, now + 2000, 60);
+        expect(quality.fps).toBe(60);
+    });
+
     it('also start on a computer that draws one frame in two seconds', () => {
         expect(taken(0.5, 0.5, 0.5)).toEqual([1]);
     });

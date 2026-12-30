@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import type { Scene } from 'three';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
 
@@ -23,6 +24,8 @@ export interface Workbench {
     picked: number[];
     /** Runs before every frame, and may put the eye anywhere. */
     fly: ((camera: MapCamera, now: number) => void) | null;
+    /** Everything in the running picture. */
+    scene: Scene;
     /** Skips the slow part of a frame, for tests that only count frames. */
     drawsNothing: boolean;
 }
@@ -138,11 +141,13 @@ export async function openWorkbench(
         };
         const looks = Look.prototype as unknown as {
             renderer: { info: { memory: Workbench['memory'] } };
+            scene: Scene;
             render: (this: typeof looks) => void;
         };
         const render = looks.render;
         looks.render = function () {
             bench.memory = this.renderer.info.memory;
+            bench.scene = this.scene;
 
             if (!bench.drawsNothing) {
                 render.call(this);

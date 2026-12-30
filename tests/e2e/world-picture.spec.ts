@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import type { Mesh } from 'three';
 import { Ground } from '../../resources/js/game/render/ground';
 import { testValley } from '../../resources/js/game/sim/test-valley';
 import {
@@ -214,6 +215,26 @@ test('the visitor is told when the picture is lost while it loads', async ({
     await expect(lost).toBeVisible();
 });
 
+test('nothing is drawn when the picture is lost while it loads', async ({
+    page,
+}) => {
+    const server = await serveModules();
+
+    try {
+        await watchContexts(page, true);
+        await openWorkbench(page, server, 128);
+        await frames(page, 5);
+        expect(
+            await page.evaluate(() => ({
+                lost: window.contexts.map((context) => context.isContextLost()),
+                frames: window.workbench.view.stats.frames,
+            })),
+        ).toEqual({ lost: [true], frames: 0 });
+    } finally {
+        await server.close();
+    }
+});
+
 for (const { screen, sharpness } of [
     { screen: 1.5, sharpness: [1.5, 1, 1, 1, 0.8] },
     // A browser that is zoomed out.
@@ -330,6 +351,22 @@ test('the picture keeps up with the window, the camera and calm mode', async ({
                 await page.evaluate(() => window.workbench.water.time.value),
             ).toBe(0);
         });
+        await test.step('only land far away has fewer triangles', async () => {
+            const { far, near } = await page.evaluate(() => {
+                const lands = window.workbench.scene.children.filter(
+                    (part) => part.userData.far,
+                ) as Mesh[];
+                const isFar = ({ geometry, userData }: Mesh) =>
+                    geometry.index === userData.far;
+
+                return {
+                    far: lands.filter(isFar).length,
+                    near: lands.filter((land) => !isFar(land)).length,
+                };
+            });
+            expect(far).toBeGreaterThan(0);
+            expect(near).toBeGreaterThan(0);
+        });
         await test.step('another window shape does not stretch it', async () => {
             await page.setViewportSize({ width: 600, height: 400 });
             const shape = () =>
@@ -400,6 +437,30 @@ test('the water runs downstream, and so do the wakes of its stones', async ({
         for (const { downstream, upstream } of wakes) {
             expect(downstream).toBeGreaterThan(upstream + 10);
         }
+    } finally {
+        await server.close();
+    }
+});
+
+test('grass and reeds lean with the wind, and grass shrinks far away', async ({
+    page,
+}) => {
+    const server = await serveModules();
+
+    try {
+        await openCanvas(page, server);
+        const { leans, sizes } = await page.evaluate(drawPlants);
+
+        for (const { along, aside } of leans) {
+            expect(along).toBeGreaterThan(1);
+            expect(Math.abs(aside)).toBeLessThan(along / 2);
+        }
+
+        const [near, halfway, far] = sizes;
+        expect(near).toBeGreaterThan(100);
+        expect(halfway).toBeLessThan(near * 0.7);
+        expect(halfway).toBeGreaterThan(0);
+        expect(far).toBe(0);
     } finally {
         await server.close();
     }
@@ -643,4 +704,114 @@ async function drawWater() {
     });
 
     return { flows, wakes };
+}
+
+/**
+ * Runs in the page: draws one plant from straight above. `leans` tells how many
+ * pixels its middle moves along the wind and across it when the wind turns
+ * around, `sizes` how many pixels grass covers from ever further away.
+ */
+async function drawPlants() {
+    const PIXELS = 256;
+    const three = '/node_modules/three/build/three.module.js';
+    const from = '/resources/js/game/render';
+    const {
+        AmbientLight,
+        OrthographicCamera,
+        Scene,
+        WebGLRenderer,
+        WebGLRenderTarget,
+    } = (await import(three)) as typeof import('three');
+    const { Files } = (await import(
+        `${from}/look.js`
+    )) as typeof import('../../resources/js/game/render/look.js');
+    const { Plants } = (await import(
+        `${from}/plants.ts`
+    )) as typeof import('../../resources/js/game/render/plants');
+
+    const renderer = new WebGLRenderer({
+        canvas: document.querySelector('canvas')!,
+    });
+    const target = new WebGLRenderTarget(PIXELS, PIXELS);
+    renderer.setRenderTarget(target);
+
+    /** The size and the middle of a plant, in pixels east and south. */
+    const draw = (
+        kind: 'reed' | 'tuft',
+        half: number,
+        wind: { direction: number; strength: number },
+        height: number,
+    ) => {
+        const plants = new Plants(new Files(() => {}), false);
+        plants.add({
+            pine: [],
+            broad: [],
+            boulder: [],
+            reed: [],
+            tuft: [],
+            // Turned, because the wind must not turn with the plant.
+            [kind]: [
+                {
+                    node: 0,
+                    x: 0,
+                    y: 0,
+                    z: 0,
+                    size: [1, 1, 1],
+                    turn: [0, 2, 0],
+                    tone: 1,
+                },
+            ],
+        });
+        plants.setWind(wind);
+        const scene = new Scene();
+        scene.add(...plants.meshes, new AmbientLight('#fff', 9));
+        const eye = new OrthographicCamera(-half, half, half, -half, 1, 200);
+        eye.position.set(0, height, 0);
+        eye.up.set(0, 0, -1);
+        eye.lookAt(0, 0, 0);
+
+        for (let frame = 0; frame < 600; frame++) {
+            plants.update(eye.position, 0);
+        }
+
+        renderer.render(scene, eye);
+        const pixels = new Uint8Array(PIXELS * PIXELS * 4);
+        renderer.readRenderTargetPixels(target, 0, 0, PIXELS, PIXELS, pixels);
+        const middle = { size: 0, east: 0, south: 0 };
+
+        for (let i = 0; i < PIXELS * PIXELS; i++) {
+            if (pixels[i * 4] > 0) {
+                middle.size++;
+                middle.east += i % PIXELS;
+                middle.south -= Math.floor(i / PIXELS);
+            }
+        }
+
+        middle.east /= middle.size;
+        middle.south /= middle.size;
+
+        return middle;
+    };
+
+    const leans = (['reed', 'tuft'] as const).flatMap((kind) => {
+        const half = kind === 'reed' ? 3 : 1;
+        // Against the opposite wind, so the shape of the plant does not count.
+        const blown = (direction: number) =>
+            draw(kind, half, { direction, strength: 8 }, 20);
+
+        return [0, 4].map((direction) => {
+            const [to, back] = [blown(direction), blown(direction + 8)];
+            const [x, z] = [to.east - back.east, to.south - back.south];
+
+            return direction === 0
+                ? { along: x, aside: z }
+                : { along: z, aside: x };
+        });
+    });
+    // Nothing is left at 110 m.
+    const sizes = [20, 88, 115].map(
+        (height) => draw('tuft', 1, { direction: 0, strength: 0 }, height).size,
+    );
+
+    return { leans, sizes };
 }
