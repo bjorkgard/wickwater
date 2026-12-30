@@ -348,7 +348,7 @@ describe('the pointer', () => {
             eye,
             ground,
             terrain: squares,
-            flags: noFlagMeshes,
+            things: noFlagMeshes,
             onPick: (node, by) => {
                 picked.push(node);
                 pickedBy.push(by);

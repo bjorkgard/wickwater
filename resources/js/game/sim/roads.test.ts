@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { createGame, enqueue, step } from './engine';
 import type { Command, Game } from './engine';
+import { coveredBy, flagOf } from './headquarters';
 import { neighbour, RESOURCE, TERRAIN } from './map';
 import type { GameMap } from './map';
 import { createRng, nextRandom } from './random';
@@ -29,7 +30,10 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const SIZE = 128;
 
-/** Dry grass with nothing on it. */
+/** Where the players start, away from what the tests build. */
+const STARTS = [100, 106, 112, 118].map((row) => row * SIZE + 100);
+
+/** Dry grass with nothing on it but a headquarters for each player. */
 function meadow(): GameMap {
     const nodes = SIZE * SIZE;
 
@@ -44,7 +48,7 @@ function meadow(): GameMap {
         groundWater: new Uint8Array(nodes),
         animals: new Uint8Array(nodes),
         harbors: [],
-        starts: [],
+        starts: [...STARTS],
     };
 }
 
@@ -55,6 +59,7 @@ type Spoil = (map: GameMap, node: number) => void;
 
 /** No roads, and the flags of these nodes and players. */
 function network(map: GameMap, flags: Record<number, number> = {}): Network {
+    // The flags of the headquarters are left out where no rule asks for them.
     const owners = noFlags(SIZE);
 
     for (const [node, player] of Object.entries(flags)) {
@@ -172,19 +177,120 @@ describe('a flag', () => {
     });
 });
 
+describe('a headquarters', () => {
+    const [start] = STARTS;
+    const flag = flagOf(SIZE, start);
+
+    it('lets no flag stand on it, of any player', () => {
+        for (const node of coveredBy(SIZE, start)) {
+            for (const player of [0, 1]) {
+                expect(
+                    flagRefusal(network(meadow(), { [flag]: 0 }), player, node),
+                ).toBe('headquarters is in the way');
+            }
+        }
+    });
+
+    it('lets no road through and none end on it', () => {
+        const land = network(meadow(), { [flag]: 0 });
+
+        // To the north-west lies the headquarters itself.
+        expect(roadRefusal(land, 0, flag, [5, 5])).toEqual({
+            reason: 'headquarters is in the way',
+            node: start,
+        });
+        expect(roadRefusal(land, 0, flag, [4, 5])).toEqual({
+            reason: 'headquarters is in the way',
+            node: neighbour(SIZE, start, 4),
+        });
+        expect(findRoad(land, 0, flag, start)).toEqual({
+            reason: 'headquarters is in the way',
+            node: start,
+        });
+    });
+
+    it('is gone around by the cheapest road', () => {
+        const land = network(meadow(), { [flag]: 0 });
+        const north = endOf(SIZE, start, [5, 5]);
+        const found = findRoad(land, 0, flag, north);
+        const steps = 'steps' in found ? found.steps : [];
+
+        // Straight through it would be 3.
+        expect(steps.length).toBeGreaterThan(3);
+        const way = nodesAlong(SIZE, flag, steps);
+        expect(coveredBy(SIZE, start).filter((n) => way.includes(n))).toEqual(
+            [],
+        );
+    });
+});
+
+describe('land across a river', () => {
+    const start = at(100, 60);
+    const across = at(100, 40);
+    const divided = () => {
+        const map = meadow();
+
+        for (let row = 0; row < SIZE; row++) {
+            map.water[at(row, 50)] = map.water[at(row, 51)] = 11;
+        }
+
+        return map;
+    };
+
+    it('takes no flag and no road end', () => {
+        const land = network(divided(), { [start]: 0 });
+
+        expect(flagRefusal(land, 0, at(90, 60))).toBeNull();
+        expect(flagRefusal(land, 0, across)).toBe('land is not connected');
+        expect(findRoad(land, 0, start, across)).toEqual({
+            reason: 'land is not connected',
+            node: across,
+        });
+    });
+
+    it('takes no road end, also when a flag stands there already', () => {
+        const land = network(divided(), { [across]: 0 });
+
+        expect(roadRefusal(land, 0, across, [4, 4])).toEqual({
+            reason: 'land is not connected',
+            node: at(100, 38),
+        });
+    });
+});
+
 describe('removing a flag', () => {
     const node = at(10, 10);
 
     it('is up to its owner', () => {
-        const flags = noFlags(SIZE);
-        flags[node] = 0;
+        const land = network(meadow(), { [node]: 0 });
 
-        expect(unflagRefusal(flags, 0, node)).toBeNull();
-        expect(unflagRefusal(flags, 1, node)).toBe('flag is not yours');
+        expect(unflagRefusal(land, 0, node)).toBeNull();
+        expect(unflagRefusal(land, 1, node)).toBe('flag is not yours');
     });
 
     it('needs a flag', () => {
-        expect(unflagRefusal(noFlags(SIZE), 0, node)).toBe('flag is not here');
+        expect(unflagRefusal(network(meadow()), 0, node)).toBe(
+            'flag is not here',
+        );
+    });
+
+    it('is never allowed for the one of a headquarters', () => {
+        const [own, other] = STARTS.map((start) => flagOf(SIZE, start));
+        const land = network(meadow(), { [own]: 0, [other]: 1 });
+
+        expect(unflagRefusal(land, 0, own)).toBe(
+            'flag belongs to a headquarters',
+        );
+        expect(unflagRefusal(land, 0, other)).toBe('flag is not yours');
+        // Roads start and end there all the same.
+        expect(roadRefusal(land, 0, own, [1, 1])).toBeNull();
+        expect(findRoad(land, 0, endOf(SIZE, own, [1]), own)).toEqual({
+            reason: 'flag is not here',
+            node: endOf(SIZE, own, [1]),
+        });
+        const away = endOf(SIZE, own, [1, 1, 1]);
+        const joining = network(meadow(), { [own]: 0, [away]: 0 });
+        expect(findRoad(joining, 0, away, own)).toEqual({ steps: [4, 4, 4] });
     });
 });
 
@@ -235,10 +341,14 @@ describe('a road', () => {
             (map, n) => (map.resource[n] = RESOURCE.timber),
         ],
         ['stone is in the way', (map, n) => (map.resource[n] = RESOURCE.stone)],
-        ['road is too steep', (map, n) => (map.height[n] = 10 + 17)],
+        // From the east it can still be reached.
+        ['road is too steep', (map, n) => map.height.set([10 + 17, 10 + 8], n)],
         [
             'road is too steep',
-            (map, n) => (map.height[n] = map.water[n] = 10 - 17),
+            (map, n) => {
+                map.height.set([10 - 17, 10 - 8], n);
+                map.water[n] = 10 - 17;
+            },
         ],
     ])('is refused: %s, on every node of it', (reason, spoil) => {
         for (const node of [first, middle, last, end]) {
@@ -495,8 +605,9 @@ describe('the cheapest road', () => {
         // Three dry rows, joined at the east end and then at the west end.
         for (let row = 9; row <= 15; row++) {
             for (let column = 9; column <= 46; column++) {
+                // The first row is open to the west, where the headquarters is.
                 const isDry =
-                    column > 9 &&
+                    (column > 9 || row === 10) &&
                     column < 46 &&
                     ([10, 12, 14].includes(row) ||
                         (row === 11 && column === 45) ||
@@ -545,9 +656,40 @@ describe('10,000 random roads', () => {
 
         return (y === 0 && x === 2) || (y === 1 && x === 1);
     };
-    const isFree = (node: number) =>
+    const covered = valley.starts.flatMap((start) =>
+        [...valley.height.keys()].filter((node) => {
+            const [p, q] = [spot(node), spot(start)];
+
+            return (
+                node === start ||
+                (isNext(node, start) && q.y >= p.y && p.x < q.x + 2)
+            );
+        }),
+    );
+    const isDryLand = (node: number) =>
         valley.water[node] <= valley.height[node] &&
-        [0, 2, 3, 5, 6, 7].includes(valley.terrain[node]) &&
+        [0, 2, 3, 5, 6, 7].includes(valley.terrain[node]);
+    // Both players start on the same land.
+    const reached = new Set(covered.slice(0, 1));
+
+    for (const node of reached) {
+        for (const next of [-129, -128, -127, -1, 1, 127, 128, 129]) {
+            const to = node + next;
+
+            if (
+                to in valley.height &&
+                isNext(node, to) &&
+                isDryLand(to) &&
+                Math.abs(valley.height[node] - valley.height[to]) <= 16
+            ) {
+                reached.add(to);
+            }
+        }
+    }
+
+    const isFree = (node: number) =>
+        !covered.includes(node) &&
+        isDryLand(node) &&
         ![1, 2].includes(valley.resource[node]);
     const isAllowed = (
         { flags, roads }: Network,
@@ -557,6 +699,7 @@ describe('10,000 random roads', () => {
         const end = nodes[nodes.length - 1];
         const isPlaceForFlag = () =>
             isFree(end) &&
+            reached.has(end) &&
             flags[end] === -1 &&
             !flags.some((owner, other) => owner !== -1 && isNext(end, other)) &&
             (roads[end] === 0 ||
@@ -681,6 +824,8 @@ describe('10,000 random roads', () => {
                 'flag is not yours',
                 'flag is too close',
                 'ground is not firm',
+                'headquarters is in the way',
+                'land is not connected',
                 'node is in water',
                 'road crosses itself',
                 'road is in the way',

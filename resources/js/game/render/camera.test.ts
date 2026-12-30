@@ -2,8 +2,8 @@ import { Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { MAP_SIZES } from '../sim/map';
 import { testValley } from '../sim/test-valley';
-import { MapCamera } from './camera';
-import { Ground } from './ground';
+import { MapCamera, SAMPLE_OPENING } from './camera';
+import { FACES, Ground } from './ground';
 
 /** Runs until a glide or a push from the ground has ended. */
 function settle(view: MapCamera): void {
@@ -15,19 +15,32 @@ function settle(view: MapCamera): void {
 describe.each(MAP_SIZES)('the camera at size %i', (size) => {
     const ground = new Ground(testValley(size));
 
-    it('opens on the river near the middle, about 75 m away', () => {
+    it('opens on the first headquarters, about 75 m away', () => {
         const { eye, target } = new MapCamera(ground, true);
-        const node = ground.nearestNode(target.x, target.z);
-        const middle = new Vector3(
-            ground.width / 2,
-            target.y,
-            ground.depth / 2,
-        );
 
-        expect(ground.map.flow[node]).toBeGreaterThan(0);
-        expect(target.distanceTo(middle)).toBeLessThan(ground.width / 5);
+        expect(ground.nearestNode(target.x, target.z)).toBe(
+            ground.map.starts[0],
+        );
         expect(eye.position.distanceTo(target)).toBeGreaterThan(70);
         expect(eye.position.distanceTo(target)).toBeLessThan(80);
+    });
+
+    it('opens in front of the first headquarters, as high as before', () => {
+        const [front, before] = [undefined, SAMPLE_OPENING].map((from) => {
+            const { eye, target } = new MapCamera(
+                ground,
+                true,
+                undefined,
+                from,
+            );
+
+            return eye.position.clone().sub(target);
+        });
+        const turned = Math.atan2(front.x, front.z) - FACES;
+
+        expect(Math.abs(turned)).toBeLessThan(Math.PI / 6);
+        expect(Math.abs(front.y - before.y)).toBeLessThan(2);
+        expect(Math.abs(front.length() - before.length())).toBeLessThan(2);
     });
 
     it('goes to a node, and keeps its distance and its turn', () => {

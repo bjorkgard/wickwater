@@ -6,6 +6,7 @@ import {
     Matrix4,
     Mesh,
     MeshBasicMaterial,
+    Ray,
     Raycaster,
     Sphere,
     Vector2,
@@ -14,7 +15,6 @@ import {
 import type { PerspectiveCamera } from 'three';
 import { DROP, SPACING } from './ground';
 import type { Ground } from './ground';
-import type { FlagMeshes } from './roads';
 
 /** Pixels a press may move and still be a click. */
 const CLICK_REACH = 5;
@@ -38,6 +38,11 @@ export const TALLOW = '#FFF0CF';
 const SOOT = '#1B1614';
 
 const raycaster = new Raycaster();
+
+/** Things on the land that a click can hit. Each belongs to a node. */
+export interface Things {
+    hit: (ray: Ray) => { node: number; point: Vector3 } | null;
+}
 
 /** Meters above the sea of what can be seen here: the land, or the water on it. */
 export function visibleHeight(ground: Ground, x: number, z: number): number {
@@ -99,15 +104,15 @@ function stripsOf(square: Mesh): Mesh[] {
 
 /**
  * The node nearest to what is seen at a point of the picture, or -1 when that
- * is the sky or lies outside the map. A flag belongs to its own node, whatever
- * land is behind it. The point goes from -1 to 1 both ways.
+ * is the sky or lies outside the map. A flag or a building belongs to its own
+ * node, whatever land is behind it. The point goes from -1 to 1 both ways.
  */
 export function pickNode(
     point: Vector2,
     eye: PerspectiveCamera,
     squares: Mesh[],
     ground: Ground,
-    flags: Pick<FlagMeshes, 'hit'>,
+    things: Things,
 ): number {
     raycaster.setFromCamera(point, eye);
     const [hit] = raycaster.intersectObjects(
@@ -119,14 +124,14 @@ export function pickNode(
         false,
     );
 
-    const flag = flags.hit(raycaster.ray);
+    const thing = things.hit(raycaster.ray);
 
     if (
-        flag &&
-        (!hit || flag.point.distanceTo(eye.position) < hit.distance) &&
-        !isHiddenOutside(eye.position, flag.point, ground)
+        thing &&
+        (!hit || thing.point.distanceTo(eye.position) < hit.distance) &&
+        !isHiddenOutside(eye.position, thing.point, ground)
     ) {
-        return flag.node;
+        return thing.node;
     }
 
     return hit && !isHiddenOutside(eye.position, hit.point, ground)
@@ -166,7 +171,7 @@ export interface PickingOptions {
     eye: PerspectiveCamera;
     ground: Ground;
     terrain: Mesh[];
-    flags: FlagMeshes;
+    things: Things;
     onPick: (node: number, by: PickedBy) => void;
     /** A mouse or pen now points at this node. The camera alone never tells. */
     onHover: (node: number) => void;
@@ -320,7 +325,7 @@ export class Picking {
     }
 
     private nodeAt({ x, y }: Vector2): number {
-        const { canvas, eye, ground, flags } = this.options;
+        const { canvas, eye, ground, things } = this.options;
 
         return pickNode(
             new Vector2(
@@ -330,7 +335,7 @@ export class Picking {
             eye,
             this.squares,
             ground,
-            flags,
+            things,
         );
     }
 }

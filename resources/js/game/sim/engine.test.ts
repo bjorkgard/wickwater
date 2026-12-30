@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { createGame, enqueue, hash, step } from './engine';
+import { changeStock, createGame, enqueue, hash, step } from './engine';
 import type { Command, CommandRefused, Game } from './engine';
+import { KINDS, startingStock } from './goods';
+import type { Kind } from './goods';
+import { flagOf } from './headquarters';
 import { REPLAY, REPLAY_HASH } from './replay';
 import { LONGEST_ROAD, roadsAt } from './roads';
 import { testValley } from './test-valley';
 
 // No rule changes the map yet, so the games can share one. A flag may stand on
-// 6169 and on the three nodes east of it, and on 7016 and 8240.
+// 6169 and on the three nodes east of it, and on 7984 and 8240.
 const valley = testValley(REPLAY.size);
+const ownFlags = valley.starts.map((start) => flagOf(valley.size, start));
+
+/** Every flag but those of the headquarters, with its player. */
+const owners = ({ flags }: Game) =>
+    [...flags.entries()].filter(
+        ([node, owner]) => owner !== -1 && !ownFlags.includes(node),
+    );
 
 function play(
     seed: number,
@@ -53,13 +63,16 @@ describe('10,000 ticks', () => {
         expect(events).toEqual([
             { player: 1, seq: 2, reason: 'flag is too close' },
         ]);
-        expect([6171, 6169, 8240].map((node) => roadsAt(game, node))).toEqual([
+        expect(
+            [6171, 6169, 8240, ownFlags[0]].map((node) => roadsAt(game, node)),
+        ).toEqual([
             [
                 [1, 1],
                 [5, 4, 3],
             ],
             [[6, 1, 2]],
             [[6, 5]],
+            [[3, 3, 2]],
         ]);
     });
 
@@ -198,15 +211,13 @@ describe('flags', () => {
         mark({ type: 'flag', node: 6169, ...change });
     const unflag = (change: Partial<Command> = {}) =>
         flag({ type: 'unflag', tick: 4, ...change });
-    const owners = ({ flags }: Game) =>
-        [...flags.entries()].filter(([, owner]) => owner !== -1);
 
     it('are placed and removed by their owner', () => {
         const events: CommandRefused[] = [];
-        const commands = [flag({ player: 2 }), unflag({ player: 2 })];
+        const commands = [flag({ player: 1 }), unflag({ player: 1 })];
 
         expect(owners(play(1, commands, 3, events))).toEqual([]);
-        expect(owners(play(1, commands, 4, events))).toEqual([[6169, 2]]);
+        expect(owners(play(1, commands, 4, events))).toEqual([[6169, 1]]);
         expect(owners(play(1, commands, 5, events))).toEqual([]);
         expect(events).toEqual([]);
     });
@@ -266,13 +277,13 @@ describe('flags', () => {
     it('that are equal give an equal hash, however they came to be', () => {
         const one = play(
             1,
-            [flag({ node: 6169 }), flag({ node: 7016, player: 1 })],
+            [flag({ node: 6169 }), flag({ node: 7984, player: 1 })],
             10,
         );
         const other = play(
             1,
             [
-                flag({ node: 7016, player: 1, tick: 0 }),
+                flag({ node: 7984, player: 1, tick: 0 }),
                 flag({ node: 8240, tick: 1 }),
                 // Refused: a refusal is not part of the game.
                 flag({ node: 8240, tick: 2 }),
@@ -300,8 +311,6 @@ describe('roads', () => {
         mark({ type: 'flag', node: 6169, ...change });
     const road = (change: Partial<Command> = {}) =>
         mark({ type: 'road', node: 6169, steps: [1, 1, 1], seq: 1, ...change });
-    const owners = ({ flags }: Game) =>
-        [...flags.entries()].filter(([, owner]) => owner !== -1);
     const isEmpty = ({ roads }: Game) => !roads.some(Boolean);
 
     it('are built with a flag at their end, and removed without it', () => {
@@ -483,6 +492,102 @@ describe('roads', () => {
     });
 });
 
+describe('a headquarters', () => {
+    it('stands with its flag at every start, and only there', () => {
+        const game = play(1, [], 0);
+
+        expect(ownFlags.map((node) => game.flags[node])).toEqual([0, 1]);
+        expect(owners(game)).toEqual([]);
+        expect(game.stocks).toEqual([startingStock(), startingStock()]);
+    });
+
+    it('keeps its flag, whoever wants it gone', () => {
+        const events: CommandRefused[] = [];
+        const unflag = (player: number, seq: number) =>
+            mark({ type: 'unflag', node: ownFlags[0], player, seq });
+        const road = mark({
+            type: 'road',
+            node: ownFlags[0],
+            steps: [3, 3, 2],
+        });
+        const game = play(1, [road, unflag(0, 1), unflag(1, 0)], 4, events);
+
+        expect(events).toEqual([
+            { player: 0, seq: 1, reason: 'flag belongs to a headquarters' },
+            { player: 1, seq: 0, reason: 'flag is not yours' },
+        ]);
+        expect(game.flags[ownFlags[0]]).toBe(0);
+        expect(roadsAt(game, ownFlags[0])).toEqual([[3, 3, 2]]);
+    });
+
+    it('takes no flag, and lets nobody build across the river', () => {
+        const events: CommandRefused[] = [];
+        play(
+            1,
+            [
+                mark({ type: 'flag', node: valley.starts[1], seq: 1 }),
+                mark({ type: 'flag', node: 52 * 128 + 80, seq: 2 }),
+                mark({ type: 'flag', node: 6169, player: 2, seq: 3 }),
+            ],
+            4,
+            events,
+        );
+
+        expect(events.map(({ reason }) => reason)).toEqual([
+            'headquarters is in the way',
+            'land is not connected',
+            // This player has no headquarters at all.
+            'land is not connected',
+        ]);
+    });
+});
+
+describe('the stock of a headquarters', () => {
+    const count = (game: Game, player: number, kind: Kind) =>
+        game.stocks[player][KINDS.indexOf(kind)];
+
+    it.each<[Kind, number]>([
+        ['helper', 52],
+        ['donkey', 8],
+        ['boards', 44],
+    ])('gives out every %s it has and takes them back', (kind, all) => {
+        const game = play(1, [], 1);
+        const before = hash(game);
+
+        for (let left = all - 1; left >= 0; left--) {
+            expect(changeStock(game, 0, kind, -1)).toBe(true);
+            expect(count(game, 0, kind)).toBe(left);
+        }
+
+        expect(changeStock(game, 0, kind, -1)).toBe(false);
+        expect(count(game, 0, kind)).toBe(0);
+        // The other player and all other kinds keep what they have.
+        expect(game.stocks[1]).toEqual(startingStock());
+        expect(
+            game.stocks[0].filter((n, i) => n !== startingStock()[i]),
+        ).toEqual(Int32Array.of(0));
+        expect(hash(game)).not.toBe(before);
+
+        expect(changeStock(game, 0, kind, all)).toBe(true);
+        expect(hash(game)).toBe(before);
+        expect(changeStock(game, 0, kind, 1)).toBe(true);
+        expect(count(game, 0, kind)).toBe(all + 1);
+    });
+
+    it('gives all that is asked for or nothing', () => {
+        const game = play(1, [], 1);
+        const before = game.stocks;
+
+        expect(changeStock(game, 1, 'bread', -9)).toBe(false);
+        expect(game.stocks).toBe(before);
+        expect(changeStock(game, 1, 'bread', -8)).toBe(true);
+        expect(count(game, 1, 'bread')).toBe(0);
+        // What was there before is not touched, so a change can be seen.
+        expect(before[1]).toEqual(startingStock());
+        expect(game.stocks).not.toBe(before);
+    });
+});
+
 describe('the hash', () => {
     it('covers every part of the state', () => {
         const changes: ((game: Game) => void)[] = [
@@ -496,6 +601,11 @@ describe('the hash', () => {
             (game) => game.flags[game.flags.length - 1]++,
             (game) => game.roads[0]++,
             (game) => game.roads[game.roads.length - 1]++,
+            (game) => game.stocks[0][0]++,
+            (game) => game.stocks[0][KINDS.length - 1]++,
+            (game) => game.stocks[1][0]++,
+            (game) => game.map.starts[0]++,
+            (game) => game.map.starts.reverse(),
             (game) => game.map.height[0]++,
             (game) => game.map.amount[game.map.amount.length - 1]++,
         ];

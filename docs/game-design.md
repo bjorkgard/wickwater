@@ -61,6 +61,80 @@ A helper works the catapult. Coins only promote soldiers. No building needs them
 - It holds every kind of goods without limit.
 - It cannot be built.
 - When it is destroyed, its goods are lost. Its people look for a nearby storehouse, or die.
+- Every player starts with one. These two tables are its stock on the first day. A test compares them
+  with `resources/js/game/sim/goods.ts`.
+
+### Goods at the start
+
+| Goods        | At the start |
+| ------------ | ------------ |
+| Logs         | 24           |
+| Boards       | 44           |
+| Stone        | 68           |
+| Fish         | 4            |
+| Meat         | 6            |
+| Bread        | 8            |
+| Grain        | 0            |
+| Flour        | 0            |
+| Pigs         | 0            |
+| Water        | 0            |
+| Coal         | 16           |
+| Iron ore     | 16           |
+| Iron         | 0            |
+| Gold         | 0            |
+| Coins        | 0            |
+| Beer         | 6            |
+| Swords       | 6            |
+| Shields      | 6            |
+| Boats        | 12           |
+| Tongs        | 0            |
+| Axe          | 6            |
+| Saw          | 2            |
+| Pick-axe     | 2            |
+| Hammer       | 16           |
+| Shovel       | 4            |
+| Crucible     | 4            |
+| Rod and line | 6            |
+| Scythe       | 8            |
+| Cleaver      | 2            |
+| Rolling pin  | 2            |
+| Bow          | 2            |
+
+### People at the start
+
+| People              | At the start |
+| ------------------- | ------------ |
+| Helper              | 52           |
+| Carrier             | 0            |
+| Donkey              | 8            |
+| Woodcutter          | 8            |
+| Forester            | 4            |
+| Stonemason          | 4            |
+| Fisher              | 0            |
+| Hunter              | 2            |
+| Scout               | 2            |
+| Carpenter           | 4            |
+| Butcher             | 0            |
+| Miller              | 0            |
+| Baker               | 0            |
+| Iron founder        | 0            |
+| Armorer             | 4            |
+| Metalworker         | 2            |
+| Minter              | 0            |
+| Brewer              | 0            |
+| Shipwright          | 0            |
+| Farmer              | 0            |
+| Pig breeder         | 0            |
+| Donkey breeder      | 0            |
+| Miner               | 10           |
+| Builder             | 10           |
+| Geologist           | 6            |
+| Planer              | 6            |
+| Private             | 46           |
+| Private first class | 0            |
+| Sergeant            | 0            |
+| Officer             | 0            |
+| General             | 0            |
 
 ## Tools and workers
 

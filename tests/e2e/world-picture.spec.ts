@@ -2,6 +2,9 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { Mesh } from 'three';
 import { Ground } from '../../resources/js/game/render/ground';
+import { createGame } from '../../resources/js/game/sim/engine';
+import { GOODS, PEOPLE } from '../../resources/js/game/sim/goods';
+import { flagOf } from '../../resources/js/game/sim/headquarters';
 import { testValley } from '../../resources/js/game/sim/test-valley';
 import {
     expectOtherNode,
@@ -136,7 +139,7 @@ test('a flag is placed and removed with the mouse, and a refusal is read', async
     const { x, y, width, height } = (await page
         .locator('canvas')
         .boundingBox())!;
-    const [flagX, flagY] = [x + width * 0.1, y + height * 0.75];
+    const [flagX, flagY] = [x + width * 0.275, y + height * 0.84];
     const place = page.getByRole('button', { name: 'Place flag' });
     const remove = page.getByRole('button', { name: 'Remove flag' });
     const said = page
@@ -170,7 +173,7 @@ test('a flag is placed and removed with the mouse, and a refusal is read', async
     expect(changed).toBeGreaterThan(5);
 
     await test.step('the page says why a neighbour cannot have one', async () => {
-        await page.mouse.click(flagX - 20, flagY);
+        await page.mouse.click(flagX + 35, flagY);
         await patiently(said).toHaveText('Too close to another flag');
         await patiently(place).toBeHidden();
         await patiently(remove).toBeHidden();
@@ -192,9 +195,9 @@ test('a flag is placed and removed with the keyboard alone', async ({
     await page.keyboard.press('Tab');
     await patiently(page.locator('canvas')).toBeFocused();
 
-    // The middle of the picture opens on the river, so walk to its bank.
-    for (const way of ['Left', 'Left', 'Left', 'Down', 'Down']) {
-        await page.keyboard.press(`Arrow${way}`);
+    // The middle of the picture opens on the headquarters, so walk away from it.
+    for (let i = 0; i < 4; i++) {
+        await page.keyboard.press('ArrowLeft');
     }
 
     await frames(page, 2);
@@ -236,14 +239,14 @@ test('a late refusal is not shown at another spot', async ({ page }) => {
         .locator('canvas')
         .boundingBox())!;
     const place = page.getByRole('button', { name: 'Place flag' });
-    await page.mouse.click(x + width * 0.1, y + height * 0.75);
+    await page.mouse.click(x + width * 0.15, y + height * 0.65);
     await patiently(place).toBeVisible();
 
     // The second command is refused as soon as the game goes on.
     await page.getByRole('button', { name: 'Pause' }).click();
     await place.press('Enter');
     await place.press('Enter');
-    await page.mouse.click(x + width * 0.3, y + height * 0.75);
+    await page.mouse.click(x + width * 0.65, y + height * 0.72);
     await frames(page, 3);
     await page.getByRole('button', { name: 'Normal speed' }).click();
 
@@ -261,7 +264,7 @@ test('a double click places a flag and leaves it standing', async ({
         .boundingBox())!;
     const place = page.getByRole('button', { name: 'Place flag' });
     const remove = page.getByRole('button', { name: 'Remove flag' });
-    await page.mouse.click(x + width * 0.1, y + height * 0.75);
+    await page.mouse.click(x + width * 0.15, y + height * 0.65);
     await patiently(place).toBeVisible();
     const box = (await place.boundingBox())!;
     const click = () => page.mouse.click(box.x + 20, box.y + 20);
@@ -278,6 +281,213 @@ test('a double click places a flag and leaves it standing', async ({
 
     await click();
     await patiently(place).toBeVisible();
+});
+
+test('the headquarters says what it is, and the other bank is refused', async ({
+    page,
+}) => {
+    await openValley(page);
+    const { button, spotSays } = roadParts(page);
+
+    // The camera opens on it, so its walls are in the middle.
+    await page.mouse.click(207, 88);
+    await patiently(spotSays).toHaveText('Your headquarters');
+    await expect(button('Place flag')).toBeHidden();
+
+    await page.mouse.click(199, 101);
+    await patiently(spotSays).toHaveText('The flag of your headquarters');
+    await expect(button('Remove flag')).toBeHidden();
+    await expect(button('Build road')).toBeVisible();
+
+    await page.mouse.click(380, 80);
+    await patiently(spotSays).toHaveText(
+        'Nobody can walk here from your headquarters',
+    );
+    await expect(button('Place flag')).toBeHidden();
+});
+
+test('the stock is read in a table that does not move the picture', async ({
+    page,
+}) => {
+    await openValley(page);
+    const { button } = roadParts(page);
+    const table = page.getByRole('region', {
+        name: 'Stock of your headquarters',
+    });
+    const size = async () => (await page.locator('canvas').boundingBox())!;
+    const before = await size();
+    await expect(table).toBeHidden();
+    await button('Stock').click();
+    await patiently(table).toBeVisible();
+
+    const read = await table
+        .locator('dl > div')
+        .evaluateAll((rows) =>
+            rows.map((row) =>
+                [...row.children].map(({ textContent }) => textContent),
+            ),
+        );
+    expect(read).toEqual(
+        Object.entries({ ...GOODS, ...PEOPLE })
+            .filter(([, count]) => count > 0)
+            .map(([kind, count]) => [kind, String(count)]),
+    );
+    expect(await size()).toEqual(before);
+
+    // Every row fits across a phone.
+    expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+        0,
+    );
+
+    await button('Stock').click();
+    await patiently(table).toBeHidden();
+});
+
+for (const { width, height, isPlanning } of [
+    { width: 400, height: 500, isPlanning: true },
+    { width: 320, height: 568, isPlanning: false },
+    { width: 320, height: 568, isPlanning: true },
+]) {
+    test.describe(`in a window of ${width} by ${height}`, () => {
+        test.use({ viewport: { width, height }, hasTouch: true });
+
+        test(`every row of the stock can be reached${isPlanning ? ' while a road is planned' : ''}`, async ({
+            page,
+        }) => {
+            await openValley(page);
+            const { button, roadSays } = roadParts(page);
+
+            if (isPlanning) {
+                await page
+                    .getByRole('button', { name: 'Build a road from flag 1' })
+                    .press('Enter');
+                await patiently(roadSays).toBeVisible();
+            }
+
+            await button('Stock').press('Enter');
+            const table = page.getByRole('region', {
+                name: 'Stock of your headquarters',
+            });
+            await patiently(table).toBeVisible();
+            await page.keyboard.press('Tab');
+            await expect(table).toBeFocused();
+            const first = table.getByRole('heading', { name: 'Goods' });
+            const last = table.locator('dl > div').last();
+
+            await page.keyboard.press('End');
+            await patiently(last).toBeInViewport({ ratio: 1 });
+            await page.keyboard.press('Home');
+            await patiently(first).toBeInViewport({ ratio: 1 });
+
+            const box = (await table.boundingBox())!;
+            const session = await page.context().newCDPSession(page);
+            const swipe = (yDistance: number) =>
+                session.send('Input.synthesizeScrollGesture', {
+                    x: box.x + box.width / 2,
+                    y: box.y + box.height / 2,
+                    yDistance,
+                    gestureSourceType: 'touch',
+                    speed: 4000,
+                });
+            await swipe(-2000);
+            await patiently(last).toBeInViewport({ ratio: 1 });
+            await swipe(2000);
+            await patiently(first).toBeInViewport({ ratio: 1 });
+        });
+    });
+}
+
+test('the headquarters and its flag are drawn', async ({ page }) => {
+    const server = await serveModules();
+
+    try {
+        await openWorkbench(page, server, 128);
+        const map = testValley(128);
+        const [{ x, y, z }] = new Ground(map).sites;
+        const flag = new Ground(map).position(flagOf(128, map.starts[0]));
+        const picture = async (isBuilt: boolean) => {
+            await page.evaluate(
+                ({ x, y, z, flags, isBuilt }) => {
+                    const bench = window.workbench;
+                    // From in front, where the door, the banner and the flag are.
+                    bench.fly = ({ target, eye }) => {
+                        target.set(x, y + 4, z);
+                        eye.position.set(x + 11, y + 8, z + 19);
+                    };
+                    bench.view.setFlags(new Int8Array(flags));
+
+                    for (const part of bench.scene.children) {
+                        if (part.position.x === x && part.position.z === z) {
+                            part.visible = isBuilt;
+                        }
+                    }
+                },
+                {
+                    x,
+                    y,
+                    z,
+                    isBuilt,
+                    flags: isBuilt
+                        ? [...createGame(1, map).flags]
+                        : Array.from(map.height, () => -1),
+                },
+            );
+            await frames(page, 4);
+
+            return (await page.locator('canvas').screenshot()).toString(
+                'base64',
+            );
+        };
+        /** The place on the screen of a place on the map. */
+        const seenAt = (at: [number, number, number]) =>
+            page.evaluate((at) => {
+                const { eye } = window.workbench.camera;
+                const seen = eye.position
+                    .clone()
+                    .set(...at)
+                    .project(eye);
+
+                return [
+                    ((seen.x + 1) / 2) * innerWidth,
+                    ((1 - seen.y) / 2) * innerHeight,
+                ];
+            }, at);
+        const drawn = await picture(true);
+        const [cos, sin] = [Math.cos(Math.PI / 6), 0.5];
+        const banner = await seenAt([
+            x - 2.5 * cos + 1.66 * sin,
+            y + 4.1,
+            z + 2.5 * sin + 1.66 * cos,
+        ]);
+        const roof = await seenAt([
+            x + 1.2 * cos + 1.3 * sin,
+            y + 5.7,
+            z - 1.2 * sin + 1.3 * cos,
+        ]);
+        const cloth = await seenAt([flag.x, flag.y + 2.5, flag.z]);
+        const bare = await picture(false);
+
+        // Woad on the cloths and clay on the roof, and neither on bare land.
+        for (const { at, side, more, less, least } of [
+            { at: banner, side: 12, more: 2, less: 0, least: 100 },
+            { at: roof, side: 12, more: 0, less: 1, least: 100 },
+            { at: cloth, side: 60, more: 2, less: 0, least: 300 },
+        ]) {
+            const count = (picture: string) =>
+                page.evaluate(tintedPixels, {
+                    picture,
+                    left: Math.round(at[0] - side / 2),
+                    top: Math.round(at[1] - side / 2),
+                    side,
+                    more,
+                    less,
+                });
+            expect(await count(drawn)).toBeGreaterThan(least);
+            expect(await count(bare)).toBeLessThan(least / 4);
+        }
+    } finally {
+        await server.close();
+    }
 });
 
 test('the sample map draws its new ground from three more scans', async ({
@@ -330,8 +540,8 @@ test('a road is planned, given up, built and removed with the mouse', async ({
 }) => {
     await openValley(page);
     const { button, spotSays, roadSays } = roadParts(page);
-    const flag = [65, 148] as const;
-    const end = [100, 80] as const;
+    const flag = [110, 165] as const;
+    const end = [60, 105] as const;
 
     await page.mouse.click(...flag);
     await button('Place flag').click();
@@ -343,10 +553,10 @@ test('a road is planned, given up, built and removed with the mouse', async ({
     const empty = await page.locator('canvas').screenshot();
 
     await test.step('the way follows the pointer, or the page says why there is none', async () => {
-        await page.mouse.move(20, 40);
+        await page.mouse.move(240, 53);
         await patiently(roadSays).toHaveText('Water is in the way');
         await patiently(button('Build')).toBeDisabled();
-        await page.mouse.click(20, 40);
+        await page.mouse.click(240, 53);
         await frames(page, 3);
         await expect(roadSays).toHaveText('Water is in the way');
 
@@ -358,9 +568,9 @@ test('a road is planned, given up, built and removed with the mouse', async ({
             await page.evaluate(changedPixels, {
                 pictures: [empty, planned].map((png) => png.toString('base64')),
                 // The middle of the way, between the rings at its two ends.
-                left: 105,
-                top: 81,
-                side: 15,
+                left: 86,
+                top: 98,
+                side: 22,
             }),
         ).toBeGreaterThan(10);
     });
@@ -384,7 +594,7 @@ test('a road is planned, given up, built and removed with the mouse', async ({
 
     // The strip is lower now, and the picture needs a frame to fit again.
     await frames(page, 3);
-    await page.mouse.click(69, 127);
+    await page.mouse.click(60, 150);
     await patiently(button('Remove road')).toBeVisible();
     await expect(button('Place flag')).toBeVisible();
     await button('Remove road').click();
@@ -402,12 +612,14 @@ test('a road is planned, given up and built with the keyboard alone', async ({
             await page.keyboard.press(key);
         }
     };
-    const fromFlag = page.getByRole('button', { name: /^Build a road from/ });
+    const fromFlag = page.getByRole('button', {
+        // The first one stands at the headquarters.
+        name: 'Build a road from flag 2 of 2',
+    });
 
     await press('Tab');
     await patiently(page.locator('canvas')).toBeFocused();
-    await press('ArrowLeft', 'ArrowLeft', 'ArrowLeft');
-    await press('ArrowDown', 'ArrowDown');
+    await press('ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft');
     await frames(page, 2);
     await press('Enter');
     await patiently(button('Place flag')).toBeVisible();
@@ -417,7 +629,7 @@ test('a road is planned, given up and built with the keyboard alone', async ({
     // Every own flag comes after the other buttons.
     await fromFlag.waitFor({ state: 'attached' });
 
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 14; i++) {
         if (await fromFlag.evaluate((el) => el === document.activeElement)) {
             break;
         }
@@ -426,7 +638,6 @@ test('a road is planned, given up and built with the keyboard alone', async ({
     }
 
     await patiently(fromFlag).toBeFocused();
-    await expect(fromFlag).toHaveText('Build a road from flag 1 of 1');
     await press('Enter');
     await patiently(button('East')).toBeFocused();
     const start = await pickedNode(page).innerText();
@@ -473,7 +684,7 @@ test.describe('on a touch screen', () => {
     }) => {
         await openValley(page);
         const { button, roadSays } = roadParts(page);
-        await page.touchscreen.tap(65, 148);
+        await page.touchscreen.tap(60, 127);
         await button('Place flag').tap();
         await button('Build road').tap();
         await patiently(roadSays).toHaveText('Choose where the road ends');
@@ -486,7 +697,7 @@ test.describe('on a touch screen', () => {
 
         // A tap only chooses the end.
         await frames(page, 3);
-        await page.touchscreen.tap(100, 80);
+        await page.touchscreen.tap(170, 80);
         await patiently(roadSays).toHaveText('Road of 5 steps');
         await button('Cancel').tap();
         await patiently(roadSays).toBeHidden();
@@ -496,10 +707,10 @@ test.describe('on a touch screen', () => {
         await button('Build road').tap();
         await patiently(roadSays).toHaveText('Choose where the road ends');
         await frames(page, 3);
-        await page.touchscreen.tap(20, 40);
+        await page.touchscreen.tap(240, 53);
         await patiently(roadSays).toHaveText('Water is in the way');
         await patiently(button('Build')).toBeDisabled();
-        await page.touchscreen.tap(100, 80);
+        await page.touchscreen.tap(170, 80);
         await patiently(roadSays).toHaveText('Road of 5 steps');
         await page.waitForTimeout(600);
         await button('Build').tap();
@@ -990,6 +1201,44 @@ async function changedPixels({
     }
 
     return changed;
+}
+
+/**
+ * Runs in the page: how many pixels in a square have clearly more of one part of
+ * the color (0 red, 1 green, 2 blue) than of another.
+ */
+async function tintedPixels({
+    picture,
+    left,
+    top,
+    side,
+    more,
+    less,
+}: {
+    picture: string;
+    left: number;
+    top: number;
+    side: number;
+    more: number;
+    less: number;
+}) {
+    const image = new Image();
+    image.src = `data:image/png;base64,${picture}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = side;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, -left, -top);
+    const { data } = context.getImageData(0, 0, side, side);
+    let count = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+        if (data[i + more] > data[i + less] * 1.2) {
+            count++;
+        }
+    }
+
+    return count;
 }
 
 /**

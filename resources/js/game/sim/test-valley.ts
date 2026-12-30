@@ -77,6 +77,12 @@ const DEPOSITS = [
     [RESOURCE.timber, 560, 660, 60, 120],
 ];
 
+/** x, y. Both lie west of the river, on open level grass. */
+const STARTS = [
+    [460, 364],
+    [452, 468],
+];
+
 /** Positions are counted in sixteenths of a meter, so divisions stay smooth. */
 export const FINE = 16;
 
@@ -105,7 +111,7 @@ export function testValley(size: MapSize): GameMap {
         groundWater: new Uint8Array(nodes),
         animals: new Uint8Array(nodes),
         harbors: [],
-        starts: [],
+        starts: STARTS.map(([x, y]) => nodeAt(size, x, y)),
     };
     const river = roundCorners(
         RIVER.map(([x, y, halfWidth, level]) => [
@@ -159,6 +165,12 @@ export function testValley(size: MapSize): GameMap {
     setLife(map);
 
     return map;
+}
+
+export function nodeAt(size: MapSize, x: number, y: number): number {
+    return (
+        Math.floor((y * size) / LENGTH) * size + Math.floor((x * size) / WIDTH)
+    );
 }
 
 /** Meters of the huge map, times `FINE`. */

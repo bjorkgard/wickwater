@@ -112,7 +112,7 @@ Current version: **0.2.0**
       Done when: tests cover every placement rule.
 - [x] **0.3.4** Build roads between flags with a live preview, slope limits and clear refusal reasons.
       Done when: valid roads can be built and invalid ones explain why not.
-- [ ] **0.3.5** Add the headquarters with starting goods, settlers, donkeys and soldiers.
+- [x] **0.3.5** Add the headquarters with starting goods, settlers, donkeys and soldiers.
       Done when: a new game starts with a working headquarters, and its starting stock is written in `docs/game-design.md`.
 - [ ] **0.3.6** Assign one carrier to each road section and hand goods over at flags.
       Done when: goods travel across several sections to the right place.

@@ -16,13 +16,13 @@ const SHOTS = [
     { file: 'settlers', view: 'Settlers', hour: 'Day' },
 ];
 // query: what follows /world. far: from high up and far away, looking north.
-// flag: close to a flag placed in the middle.
+// headquarters: close to its front.
 // road: a built road between two flags, and a planned one that goes on from there.
 const GAME_SHOTS = [
     { file: 'game-valley', query: '' },
     { file: 'game-grounds', query: '?map=grounds', far: true },
-    { file: 'game-flag', query: '', flag: true },
     { file: 'game-road', query: '', road: true },
+    { file: 'game-headquarters', query: '', headquarters: true },
 ];
 const ALL = [...SHOTS, ...GAME_SHOTS].map((shot) => shot.file);
 
@@ -155,8 +155,8 @@ try {
         file,
         query,
         far = false,
-        flag = false,
         road = false,
+        headquarters = false,
     } of gameShots) {
         await page.goto(GAME + query);
         await page.locator('canvas').waitFor({ timeout: 120_000 });
@@ -183,29 +183,23 @@ try {
             await page.mouse.move(800, 895);
         }
 
-        if (flag) {
-            const place = page.getByRole('button', { name: 'Place flag' });
-            await page.locator('canvas').focus();
-            await page.keyboard.press('Enter');
-            await page.waitForTimeout(1000);
+        if (headquarters) {
+            await page.mouse.move(800, 400);
 
-            // Moves the view until a flag may stand in the middle.
-            for (let i = 0; i < 20 && !(await place.isVisible()); i++) {
-                await page.keyboard.down('ArrowLeft');
-                await page.waitForTimeout(400);
-                await page.keyboard.up('ArrowLeft');
-                await page.waitForTimeout(500);
-                await page.keyboard.press('Enter');
-                await page.waitForTimeout(1000);
-            }
-
-            await place.click();
-            await page.mouse.move(800, 415);
-
-            for (let turn = 0; turn < 12; turn++) {
+            for (let turn = 0; turn < 5; turn++) {
                 await page.mouse.wheel(0, -400);
                 await page.waitForTimeout(100);
             }
+
+            // The view aims at the ground, so go on until the roof is seen too.
+            await page.locator('canvas').focus();
+
+            for (let i = 0; i < 11; i++) {
+                await page.keyboard.press('ArrowUp');
+            }
+
+            // Without the line around a picture that has the focus.
+            await page.locator('canvas').blur();
 
             await page.mouse.move(800, 895);
         }
@@ -216,19 +210,15 @@ try {
                 await page.getByRole('button', { name, exact: true }).click();
                 await page.waitForTimeout(700);
             };
+            // Away from the reeds, which would hide the road.
             await page.locator('canvas').focus();
 
-            for (const [key, times] of [
-                ['ArrowLeft', 12],
-                ['ArrowDown', 3],
-            ]) {
-                for (let i = 0; i < times; i++) {
-                    await page.keyboard.press(key);
-                }
-
-                await page.waitForTimeout(700);
+            for (let i = 0; i < 10; i++) {
+                await page.keyboard.press('ArrowLeft');
             }
 
+            await page.waitForTimeout(700);
+            await page.locator('canvas').blur();
             await page.mouse.move(800, 450);
 
             for (let turn = 0; turn < 3; turn++) {

@@ -2,8 +2,11 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import type { Ground } from './ground';
 
-/** From the river to the eye when the valley opens, as in the approved sample. */
-const OPENING = new Vector3(-60, 20, 64).setLength(75);
+/** From the first headquarters to the eye at first: its front lies in the sun. */
+const OPENING = new Vector3(49, 20, 73).setLength(75);
+
+/** The same for the sample map, where this shows more kinds of ground. */
+export const SAMPLE_OPENING = new Vector3(-60, 20, 64).setLength(75);
 
 const NEAREST = 25;
 const FARTHEST = 260;
@@ -31,11 +34,13 @@ export class MapCamera {
         private readonly ground: Ground,
         calm: boolean,
         canvas?: HTMLCanvasElement,
+        opening = OPENING,
     ) {
         this.controls = new MapControls(this.eye, canvas);
         this.target = this.controls.target;
-        this.target.copy(riverNearMiddle(ground));
-        this.eye.position.copy(this.target).add(OPENING);
+        const { x, y, z } = ground.position(ground.map.starts[0]);
+        this.target.set(x, y, z);
+        this.eye.position.copy(this.target).add(opening);
         Object.assign(this.controls, {
             minDistance: NEAREST,
             maxDistance: FARTHEST,
@@ -116,26 +121,4 @@ export class MapCamera {
             event.stopImmediatePropagation();
         }
     };
-}
-
-function riverNearMiddle(ground: Ground): Vector3 {
-    const { flow } = ground.map;
-    let nearest = new Vector3(ground.width / 2, 0, ground.depth / 2);
-    let shortest = Infinity;
-
-    for (let node = 0; node < flow.length; node++) {
-        if (flow[node] === 0) {
-            continue;
-        }
-
-        const { x, z } = ground.position(node);
-        const distance = Math.hypot(x - ground.width / 2, z - ground.depth / 2);
-
-        if (distance < shortest) {
-            shortest = distance;
-            nearest = new Vector3(x, ground.waterLevel(x, z), z);
-        }
-    }
-
-    return nearest;
 }

@@ -21,7 +21,7 @@ import type { Wind } from '../sim/engine';
 import { RESOURCE, TERRAIN } from '../sim/map';
 import type { MapSize } from '../sim/map';
 import { createRng, nextRandom } from '../sim/random';
-import { clamp, noise, smoothstep, SPACING } from './ground';
+import { clamp, LEVEL_END, noise, smoothstep, SPACING } from './ground';
 import type { Ground } from './ground';
 import { surface } from './look.js';
 import type { Files } from './look.js';
@@ -92,9 +92,10 @@ const COLORS: Record<Kind, string> = {
 /** The approved sample warms leaves and blades on lit land by this much. */
 const WARM = new Color(1.12, 1.05, 0.86);
 
-type Random = () => number;
+/** Numbers from 0 to 1. */
+export type Random = () => number;
 
-function randomFrom(seed: number): Random {
+export function randomFrom(seed: number): Random {
     const rng = createRng(seed);
 
     return () => nextRandom(rng) / 2 ** 32;
@@ -222,7 +223,11 @@ export function plantsIn(
             const spot = near(SPACING);
             const size = around(isReedy ? 0.35 : 0.45);
 
-            if (isDry(spot) && !hidesPost(spot)) {
+            if (
+                isDry(spot) &&
+                !hidesPost(spot) &&
+                ground.fromWalls(spot.x, spot.z) > LEVEL_END
+            ) {
                 (rounds[round] ??= []).push(
                     plant(
                         spot,

@@ -1,3 +1,6 @@
+import { KINDS, startingStock } from './goods';
+import type { Kind, Stock } from './goods';
+import { flagOf, roomRefusal } from './headquarters';
 import { encode } from './map';
 import type { GameMap } from './map';
 import { createRng, nextRandom } from './random';
@@ -59,6 +62,8 @@ export interface Game {
     flags: Flags;
     /** New at every change, like `flags`. */
     roads: Roads;
+    /** What the headquarters of each player holds. New at every change. */
+    stocks: Stock[];
     map: GameMap;
     /** Commands that wait for their tick, in the order they will be applied. */
     queue: Command[];
@@ -80,8 +85,19 @@ export interface CommandRefused {
     reason: RuleRefusal;
 }
 
+/** Throws an error that names the problem if a headquarters has no room. */
 export function createGame(seed: number, map: GameMap): Game {
+    const refusal = roomRefusal(map);
+
+    if (refusal) {
+        throw new Error(refusal);
+    }
+
     const rng = createRng(seed);
+    const flags = noFlags(map.size);
+    map.starts.forEach((start, player) => {
+        flags[flagOf(map.size, start)] = player;
+    });
 
     return {
         tick: 0,
@@ -91,8 +107,9 @@ export function createGame(seed: number, map: GameMap): Game {
             strength: nextRandom(rng) % (STRONGEST_WIND + 1),
         },
         marks: new Int32Array(PLAYERS).fill(-1),
-        flags: noFlags(map.size),
+        flags,
         roads: noRoads(map.size),
+        stocks: map.starts.map(startingStock),
         map,
         queue: [],
     };
@@ -235,7 +252,7 @@ function apply(
             return refusal;
         }
         case 'unflag': {
-            const refusal = unflagRefusal(game.flags, player, node);
+            const refusal = unflagRefusal(game, player, node);
 
             if (!refusal) {
                 game.roads = withoutRoadsAt(game, node);
@@ -267,6 +284,30 @@ function apply(
     }
 }
 
+/**
+ * Takes goods, people or donkeys out of the headquarters of a player when `by` is
+ * below 0, and puts them in when it is above. Returns false and changes nothing
+ * when there are too few.
+ */
+export function changeStock(
+    game: Game,
+    player: number,
+    kind: Kind,
+    by: number,
+): boolean {
+    const stock = game.stocks[player];
+    const place = KINDS.indexOf(kind);
+    const left = stock[place] + by;
+
+    if (left < 0) {
+        return false;
+    }
+
+    game.stocks = game.stocks.with(player, stock.with(place, left));
+
+    return true;
+}
+
 /** Shifts direction and strength by at most one, so the wind never jumps. */
 function turnWind({ rng, wind }: Game): void {
     const turn = (nextRandom(rng) % 3) - 1;
@@ -282,7 +323,7 @@ function turnWind({ rng, wind }: Game): void {
 
 /** A 32-bit fingerprint (FNV-1a) of the whole state, waiting commands included. */
 export function hash(game: Game): number {
-    const { tick, rng, wind, marks, flags, roads, queue, map } = game;
+    const { tick, rng, wind, marks, flags, roads, stocks, queue, map } = game;
     let result = 0x811c9dc5;
 
     const addByte = (byte: number) => {
@@ -301,6 +342,7 @@ export function hash(game: Game): number {
     marks.forEach(add);
     flags.forEach((owner) => addByte(owner & 255));
     roads.forEach(addByte);
+    stocks.forEach((stock) => stock.forEach(add));
     add(queue.length);
 
     for (const command of queue) {

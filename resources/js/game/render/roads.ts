@@ -40,12 +40,19 @@ const SOOT = 0x1b1614;
 const BONE = 0xf1efe6;
 
 /** Woad, Madder, Bone and Heather, in the order of the players. */
-const PLAYER_COLORS = [0x4c8df0, 0xd6405b, BONE, 0xb57be0];
+export const PLAYER_COLORS = [0x4c8df0, 0xd6405b, BONE, 0xb57be0];
 
-/** Meters of the cloth, and of its outline and of the edge inside that. */
-const WIDTH = 1;
-const HEIGHT = 0.7;
-const LINE = 0.05;
+/** Meters of a cloth, and of its outline and of the edge inside that. */
+interface Cloth {
+    width: number;
+    height: number;
+    line: number;
+}
+
+const FLAG: Cloth = { width: 1, height: 0.7, line: 0.05 };
+
+/** It hangs down from a bar. */
+export const BANNER: Cloth = { width: 0.9, height: 2.2, line: 0.06 };
 
 /** Meters from the foot of the pole to its top, and to the middle of the cloth. */
 const POLE = 2.4;
@@ -60,8 +67,8 @@ const PIXELS_PER_METER = 160;
 const HIT_BOXES = [
     new Box3(new Vector3(-0.15, 0, -0.15), new Vector3(0.15, POLE, 0.15)),
     new Box3(
-        new Vector3(0, CLOTH - HEIGHT / 2 - 0.1, -0.15),
-        new Vector3(WIDTH + 0.05, CLOTH + HEIGHT / 2, 0.15),
+        new Vector3(0, CLOTH - FLAG.height / 2 - 0.1, -0.15),
+        new Vector3(FLAG.width + 0.05, CLOTH + FLAG.height / 2, 0.15),
     ),
 ];
 
@@ -88,7 +95,7 @@ export class FlagMeshes {
         this.materials = [
             surface(files, 'bark_brown_02', { metres: 1, tint: '#8d8074' }),
             surface(files, 'rock_face_03', { metres: 3, tint: '#8f9396' }),
-            clothMaterial(this.time),
+            clothMaterial(this.time, FLAG, WAVE_NORMAL, WAVE),
         ];
         this.shapes = PLAYER_COLORS.map((_, player) => flagShape(player));
         // Also without flags, so the first one does not wait for its shader.
@@ -180,7 +187,7 @@ function flagShape(player: number): BufferGeometry {
                 Math.sin(i * 2.1) * 0.17,
             ),
     );
-    const cloth = new PlaneGeometry(WIDTH, HEIGHT, 14, 4);
+    const cloth = new PlaneGeometry(FLAG.width, FLAG.height, 14, 4);
     const { uv } = cloth.attributes;
 
     for (let i = 0; i < uv.count; i++) {
@@ -191,7 +198,7 @@ function flagShape(player: number): BufferGeometry {
         [
             pole.translate(0, (POLE - SUNK) / 2, 0).toNonIndexed(),
             mergeGeometries(stones),
-            cloth.translate(WIDTH / 2 + 0.03, CLOTH, 0).toNonIndexed(),
+            cloth.translate(FLAG.width / 2 + 0.03, CLOTH, 0).toNonIndexed(),
         ],
         true,
     );
@@ -201,24 +208,35 @@ function flagShape(player: number): BufferGeometry {
  * The color at a point of the cloth, in meters from the pole and from the top.
  * Exported for its test.
  */
-export function clothColor(player: number, x: number, y: number): number {
-    const edge = Math.min(x, WIDTH - x, y, HEIGHT - y);
+export function clothColor(
+    player: number,
+    x: number,
+    y: number,
+    cloth = FLAG,
+): number {
+    const { width, height, line } = cloth;
+    const edge = Math.min(x, width - x, y, height - y);
 
-    if (edge < LINE) {
+    if (edge < line) {
         return SOOT;
     }
 
-    if (edge < LINE * 2) {
+    if (edge < line * 2) {
         return BONE;
     }
 
-    return isPattern(player, x / WIDTH, y / HEIGHT)
+    return isPattern(player, x / width, y / height, cloth)
         ? SOOT
         : PLAYER_COLORS[player];
 }
 
 /** Both numbers go from 0 to 1. */
-function isPattern(player: number, across: number, down: number): boolean {
+function isPattern(
+    player: number,
+    across: number,
+    down: number,
+    { width, height }: Cloth,
+): boolean {
     switch (player) {
         case 1:
             // A diagonal band.
@@ -229,8 +247,8 @@ function isPattern(player: number, across: number, down: number): boolean {
         case 3:
             // A dot.
             return (
-                Math.hypot((across - 0.5) * WIDTH, (down - 0.5) * HEIGHT) <
-                WIDTH / 4
+                Math.hypot((across - 0.5) * width, (down - 0.5) * height) <
+                width / 4
             );
         default:
             return false;
@@ -238,9 +256,9 @@ function isPattern(player: number, across: number, down: number): boolean {
 }
 
 /** The cloths of all players, the first one at the bottom. */
-function clothPicture(): DataTexture {
-    const width = Math.round(WIDTH * PIXELS_PER_METER);
-    const height = Math.round(HEIGHT * PIXELS_PER_METER);
+function clothPicture(cloth: Cloth): DataTexture {
+    const width = Math.round(cloth.width * PIXELS_PER_METER);
+    const height = Math.round(cloth.height * PIXELS_PER_METER);
     const rows = height * PLAYER_COLORS.length;
     const pixels = new Uint8Array(width * rows * 4);
 
@@ -250,7 +268,8 @@ function clothPicture(): DataTexture {
         const color = clothColor(
             Math.floor(row / height),
             (column + 0.5) / PIXELS_PER_METER,
-            HEIGHT - ((row % height) + 0.5) / PIXELS_PER_METER,
+            cloth.height - ((row % height) + 0.5) / PIXELS_PER_METER,
+            cloth,
         );
         // Woven and weathered, never one flat color.
         const shade =
@@ -276,9 +295,19 @@ function clothPicture(): DataTexture {
     return picture;
 }
 
-function clothMaterial(time: { value: number }): MeshStandardMaterial {
+/** For every banner. It moves with `time`, in seconds. */
+export function bannerMaterial(time: { value: number }): MeshStandardMaterial {
+    return clothMaterial(time, BANNER, HANG_NORMAL, HANG);
+}
+
+function clothMaterial(
+    time: { value: number },
+    cloth: Cloth,
+    normal: string,
+    place: string,
+): MeshStandardMaterial {
     const material = new MeshStandardMaterial({
-        map: clothPicture(),
+        map: clothPicture(cloth),
         // Or the sun would bleach the colors of the players.
         color: '#b4b4b4',
         side: DoubleSide,
@@ -291,9 +320,10 @@ function clothMaterial(time: { value: number }): MeshStandardMaterial {
                 '#include <common>',
                 '#include <common>\nuniform float uTime;',
             )
-            .replace('#include <beginnormal_vertex>', WAVE_NORMAL)
-            .replace('#include <begin_vertex>', WAVE);
+            .replace('#include <beginnormal_vertex>', normal)
+            .replace('#include <begin_vertex>', place);
     };
+    material.customProgramCacheKey = () => place;
 
     return material;
 }
@@ -305,6 +335,13 @@ objectNormal = normalize(objectNormal + vec3(-cos(wave) * .55 * position.x, 0., 
 const WAVE = `#include <begin_vertex>
 transformed.z += sin(wave) * .085 * position.x;
 transformed.y -= position.x * position.x * .09;`;
+
+// A banner is held by its upper edge. The lower a place, the more it moves.
+const HANG_NORMAL = `#include <beginnormal_vertex>
+float hang = 1. - fract(uv.y * ${PLAYER_COLORS.length.toFixed(1)} - .0001), wave = position.x * 7.8 + position.y * 1.4 - uTime * 1.3;
+objectNormal = normalize(objectNormal + vec3(-cos(wave) * .2 * hang, 0., 0.));`;
+const HANG = `#include <begin_vertex>
+transformed.z += sin(wave) * .035 * hang;`;
 
 interface Spot {
     x: number;

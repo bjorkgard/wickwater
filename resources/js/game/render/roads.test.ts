@@ -1,6 +1,7 @@
 import { Matrix4, MeshStandardMaterial, Ray, Vector3 } from 'three';
 import type { EventDispatcher, InstancedMesh } from 'three';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { neighbour, RESOURCE } from '../sim/map';
 import type { GameMap, MapSize } from '../sim/map';
 import {
     findRoad,
@@ -408,15 +409,18 @@ it('a road is found fast on the huge map, also when it must look everywhere', ()
         resource: new Uint8Array(nodes),
     };
 
-    // Nobody gets up to the end, so every node near enough is searched.
-    map.height[end] = 100;
+    // Trees stand all around the end, so every node near enough is searched.
+    for (let direction = 1; direction <= 6; direction++) {
+        map.resource[neighbour(size, end, direction)] = RESOURCE.timber;
+    }
+
     const flags = noFlags(size).with(start, 0);
     const land = { map, flags, roads: noRoads(size) };
     const times = Array.from({ length: 20 }, () => {
         const before = performance.now();
         expect(findRoad(land, 0, start, end)).toEqual({
-            reason: 'road is too steep',
-            node: end,
+            reason: 'timber is in the way',
+            node: end - 1,
         });
 
         return performance.now() - before;

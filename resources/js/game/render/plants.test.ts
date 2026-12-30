@@ -397,6 +397,24 @@ describe('the drawn plants', () => {
     });
 });
 
+describe('headquarters', () => {
+    it.each([
+        ['valley', testValley(128)],
+        ['sample map', sampleGrounds()],
+    ])('of the %s have nothing growing or lying inside', (_, map) => {
+        const ground = new Ground(map);
+        const { reed, tuft, pine, broad, boulder } = allPlants(ground);
+        const nearest = (list: Plant[]) =>
+            Math.min(...list.map(({ x, z }) => ground.fromWalls(x, z)));
+
+        // Blades of grass reach half a meter to the side.
+        expect(nearest([...reed, ...tuft])).toBeGreaterThan(0.6);
+        expect(nearest([...reed, ...tuft])).toBeLessThan(2);
+        // And a crown nearly three.
+        expect(nearest([...pine, ...broad, ...boulder])).toBeGreaterThan(3);
+    });
+});
+
 describe('harbor places', () => {
     it('are kept free of reeds and grass, so the post can be seen', () => {
         const map = sampleGrounds();

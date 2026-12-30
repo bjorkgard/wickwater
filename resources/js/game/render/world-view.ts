@@ -7,7 +7,8 @@ import {
 import type { Wind } from '../sim/engine';
 import type { GameMap } from '../sim/map';
 import type { Flags, Roads } from '../sim/roads';
-import { MapCamera } from './camera';
+import { Buildings } from './buildings';
+import { MapCamera, SAMPLE_OPENING } from './camera';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
 import { Picking } from './picking';
@@ -37,6 +38,8 @@ const WORK_SLICE = 8;
 export interface WorldViewOptions {
     /** The visitor asked for reduced motion. */
     calm: boolean;
+    /** The map is the sample with every ground, which opens from another side. */
+    isSample?: boolean;
     onProgress: (done: number, total: number) => void;
     /**
      * The graphics context is gone. Nothing is drawn after this. It may run
@@ -86,7 +89,15 @@ export interface WorldView {
 export async function createWorldView(
     canvas: HTMLCanvasElement,
     map: GameMap,
-    { calm, onProgress, onLost, onPick, onHover, onTurn }: WorldViewOptions,
+    {
+        calm,
+        isSample,
+        onProgress,
+        onLost,
+        onPick,
+        onHover,
+        onTurn,
+    }: WorldViewOptions,
 ): Promise<WorldView> {
     let done = 0;
     let hasFailed = false;
@@ -115,6 +126,7 @@ export async function createWorldView(
     // Few and small, so they stay as they are at any distance.
     const props = [water.stoneMesh(files), ...harborPosts(ground, files)];
     const flagMeshes = new FlagMeshes(ground, files);
+    const buildings = new Buildings(ground, files, flagMeshes.time);
     const roads = new RoadPicture(ground);
     // Uploaded and freed together with the scans.
     files.scans.push(roads.picture);
@@ -174,14 +186,32 @@ export async function createWorldView(
     renderer.setPixelRatio(sharpness);
     renderer.info.autoReset = false;
 
-    const view = new MapCamera(ground, calm, canvas);
+    const view = new MapCamera(
+        ground,
+        calm,
+        canvas,
+        isSample ? SAMPLE_OPENING : undefined,
+    );
     const camera = view.eye;
     const picking = new Picking({
         canvas,
         eye: camera,
         ground,
         terrain,
-        flags: flagMeshes,
+        things: {
+            hit: (ray) => {
+                const hits = [flagMeshes.hit(ray), buildings.hit(ray)];
+
+                return hits.reduce((first, hit) =>
+                    first &&
+                    hit &&
+                    hit.point.distanceTo(ray.origin) >
+                        first.point.distanceTo(ray.origin)
+                        ? first
+                        : (hit ?? first),
+                );
+            },
+        },
         onPick,
         onHover,
     });
@@ -256,7 +286,12 @@ export async function createWorldView(
     const nowhere = new WebGLRenderTarget(1, 1);
     upload.overrideMaterial = plain;
 
-    for (const mesh of [...terrain, ...props, ...plants.meshes]) {
+    for (const mesh of [
+        ...terrain,
+        ...props,
+        ...buildings.meshes,
+        ...plants.meshes,
+    ]) {
         mesh.frustumCulled = false;
         mesh.geometry.setDrawRange(0, 0);
         upload.add(mesh);
@@ -341,6 +376,7 @@ export async function createWorldView(
 
             plants.dispose();
             flagMeshes.dispose();
+            buildings.dispose();
             preview.dispose();
 
             for (const mesh of props) {

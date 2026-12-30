@@ -4,13 +4,13 @@ Wickwater is a settlement-building game for the browser. It plays close to Settl
 look, maps and stories. You lead one of four peoples, build roads, keep goods moving, hold land with
 soldiers, and reach the old beacons that show the way on.
 
-![A river valley in the game by day, with forest, reeds, bare hills and snow, and no buildings or people](docs/images/game-valley.jpg)
+![A river valley in the game by day, with a Roman headquarters between a forest and the river, and no people](docs/images/game-valley.jpg)
 
-_The game as it looks today: an empty valley. There are no roads, buildings or settlers yet._
+_The game as it looks today, when it opens: your headquarters in the valley. There are no settlers yet._
 
 > [!IMPORTANT]
-> **The game cannot be played yet.** You can explore the empty valley, as described under
-> [What works today](#what-works-today).
+> **The game cannot be played yet.** You can explore the valley, place flags and build
+> roads, as described under [What works today](#what-works-today).
 
 ## How the game plays
 
@@ -43,13 +43,13 @@ All four follow exactly the same rules. Only their buildings and settlers look d
 | Japanese | Raised timber frames, white walls, deep curved eaves    | Wrapped jackets, straw hats | The Broken Signal      |
 | Nubians  | Thick mud brick, rounded vaults, painted bands          | White linen, colored sashes | The River That Stopped |
 
-| Romans                                                                                                           | Vikings                                                                                                              |
-| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| ![A Roman headquarters with a square tower, white plaster, red tile roofs and arches](docs/images/romans.jpg)    | ![A long Viking hall with a turf roof and dragon heads, between snow and pines](docs/images/vikings.jpg)             |
-| **Japanese**                                                                                                     | **Nubians**                                                                                                          |
-| ![A Japanese headquarters at dusk, with two curved tile roofs and glowing paper doors](docs/images/japanese.jpg) | ![A Nubian headquarters with three rounded mud brick vaults and painted bands, on dry sand](docs/images/nubians.jpg) |
+| Romans                                                                                                                                                     | Vikings                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| ![A Roman headquarters in the game, with a square tower, white plaster, red tile roofs, three arches and a blue banner](docs/images/game-headquarters.jpg) | ![A long Viking hall with a turf roof and dragon heads, between snow and pines](docs/images/vikings.jpg)             |
+| **Japanese**                                                                                                                                               | **Nubians**                                                                                                          |
+| ![A Japanese headquarters at dusk, with two curved tile roofs and glowing paper doors](docs/images/japanese.jpg)                                           | ![A Nubian headquarters with three rounded mud brick vaults and painted bands, on dry sand](docs/images/nubians.jpg) |
 
-_Pictures from the art direction sample, not from the game._
+_The Roman headquarters is from the game. The other three are from the art direction sample._
 
 ![A tall three-legged beacon with a fire burning in a glass cage, by a river at night](docs/images/old-beacon.jpg)
 
@@ -65,6 +65,8 @@ _An old beacon, lit. Reaching one and lighting it is the goal of most chapters. 
   remove one. The page says why when a flag cannot stand there.
 - Roads between flags. A row of dots shows the quickest road before you build it. Roads cannot climb
   steep slopes or cross water, and the page says what is in the way. Works by mouse, touch and keyboard.
+- A Roman headquarters with its starting stock, which you can open as a table. You can only build on land
+  that can be reached on foot from it.
 - The simulation engine behind it, which runs in a Web Worker and gives the same result every time
   for the same seed and commands.
 - Accounts from the Laravel React starter kit: registration, login, email verification, password
@@ -78,11 +80,7 @@ _An old beacon, lit. Reaching one and lighting it is the goal of most chapters. 
 
 _All nine kinds of ground on the sample map._
 
-![A flag with a blue cloth on a river bank, with a white ring around it, and its reflection in the water](docs/images/game-flag.jpg)
-
-_A flag by the river. The ring marks the picked spot._
-
-![A dark dirt road between two blue flags near the river, and a row of white dots that ends in a white ring](docs/images/game-road.jpg)
+![A dark dirt road between two blue flags near the headquarters, and white dots that end in a white ring](docs/images/game-road.jpg)
 
 _A finished road between two flags, and the preview of the next one._
 
@@ -95,7 +93,7 @@ A box is ticked when every task in that milestone is done. The single tasks are 
 
 - [x] **0.1.0 Foundation** (7 of 7): project, accounts, realtime, checks, name and art direction.
 - [x] **0.2.0 A world on screen** (8 of 8): the simulation engine, terrain, river and camera.
-- [ ] **0.3.0 Roads and carriers** (4 of 10): art direction, flags, roads, goods on the move and a first online test.
+- [ ] **0.3.0 Roads and carriers** (5 of 10): art direction, flags, roads, goods on the move and a first online test.
 - [ ] **0.4.0 A working economy** (0 of 17): buildings, production chains, tools, boats and the in-game windows.
 - [ ] **0.5.0 Borders and conflict** (0 of 10): military buildings, soldiers, attacks, catapults and winning.
 - [ ] **0.6.0 First polished slice** (0 of 11): the first Roman chapter, saved progress and the themed pages.

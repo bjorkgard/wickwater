@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { changeStock } from '../sim/engine';
+import { KINDS, startingStock } from '../sim/goods';
 import { TERRAIN } from '../sim/map';
 import { REPLAY, REPLAY_HASH } from '../sim/replay';
 import { Runner } from './runner';
@@ -169,6 +171,10 @@ describe('snapshots', () => {
         start();
         letPass(200);
 
+        expect(sent('snapshot')[0].stocks).toEqual([
+            startingStock(),
+            startingStock(),
+        ]);
         expect(Object.keys(sent('snapshot')[1]).sort()).toEqual([
             'marks',
             'tick',
@@ -213,6 +219,26 @@ describe('snapshots', () => {
         expect(withRoads.map((snapshot) => snapshot.tick)).toEqual([0, 11]);
         // The flag at its end comes with it.
         expect(withRoads[1].flags![6172]).toBe(1);
+    });
+
+    it('holds the stock at first, and then only when it has changed', () => {
+        start();
+        letPass(500);
+        expect(changeStock(runner['game']!, 1, 'helper', -1)).toBe(true);
+        letPass(500);
+        // Refused, so nothing is sent.
+        expect(changeStock(runner['game']!, 1, 'helper', -99)).toBe(false);
+        letPass(500);
+
+        const helper = KINDS.indexOf('helper');
+        const withStock = sent('snapshot').filter(({ stocks }) => stocks);
+        expect(
+            withStock.map(({ stocks }) => stocks!.map((all) => all[helper])),
+        ).toEqual([
+            [52, 52],
+            [52, 51],
+        ]);
+        expect(withStock.map((snapshot) => snapshot.tick)).toEqual([0, 6]);
     });
 
     it('holds the flags again after a new start', () => {

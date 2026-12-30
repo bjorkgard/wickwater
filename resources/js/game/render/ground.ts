@@ -1,3 +1,4 @@
+import { coveredBy } from '../sim/headquarters';
 import { neighbour } from '../sim/map';
 import type { GameMap } from '../sim/map';
 
@@ -24,6 +25,19 @@ export const DROP = 0.3;
 const WIDE = 0.05;
 const SMALL = 0.21;
 
+/** How a headquarters is turned, in radians: its front looks at its flag. */
+export const FACES = Math.PI / 6;
+
+/** Meters from the middle of a headquarters to its walls, aside and in front. */
+const WALLS = [3.7, 2.5];
+
+/**
+ * Meters from the walls where the land is still level, and where it is as it was.
+ * No uncovered node is nearer than that.
+ */
+const LEVEL_TO = 0.3;
+export const LEVEL_END = 1.5;
+
 /** Meters below the sea far from land. */
 const SEA_FLOOR = 12;
 
@@ -39,6 +53,8 @@ const SEA_FLOOR = 12;
 export class Ground {
     readonly width: number;
     readonly depth: number;
+    /** The middle of the floor of every headquarters, in the order of players. */
+    readonly sites: { x: number; y: number; z: number }[];
     /** Meters above the sea of every node, before the bumps. */
     private readonly drawn: Float64Array;
     /** Meters that bumps may move the land at every node. */
@@ -58,6 +74,18 @@ export class Ground {
         const { size } = map;
         this.width = (size - 0.5) * SPACING;
         this.depth = (size - 1) * ROW_SPACING;
+        this.sites = map.starts.map((start) => {
+            const { x, z } = this.spot(start);
+            const heights = coveredBy(size, start).map(
+                (node) => map.height[node] / 10,
+            );
+
+            return {
+                x: x - SPACING / 4,
+                y: heights.reduce((sum, height) => sum + height) / 4,
+                z: z - ROW_SPACING / 2,
+            };
+        });
         this.drawn = roundBanks(map);
         // None at the water, or they would break the shoreline.
         this.bumpy = this.drawn.map(
@@ -146,6 +174,48 @@ export class Ground {
     }
 
     height(x: number, z: number): number {
+        const height = this.natural(x, z);
+        const level = this.levelAt(x, z);
+
+        return level ? height + (level.y - height) * level.share : height;
+    }
+
+    /** Meters to the walls of the nearest headquarters, 0 inside. */
+    fromWalls(x: number, z: number): number {
+        return Math.min(
+            ...this.sites.map((site) => fromWallsOf(site, x, z).distance),
+        );
+    }
+
+    /** The floor that the land is drawn up or down to here, and how far. */
+    private levelAt(x: number, z: number) {
+        for (const site of this.sites) {
+            const { distance, east, south } = fromWallsOf(site, x, z);
+
+            if (distance < LEVEL_END) {
+                const part = clamp(
+                    (distance - LEVEL_TO) / (LEVEL_END - LEVEL_TO),
+                    0,
+                    1,
+                );
+                // How fast the share changes for each meter away from the wall.
+                const change =
+                    (-6 * part * (1 - part)) / (LEVEL_END - LEVEL_TO);
+
+                return {
+                    y: site.y,
+                    share: 1 - smoothstep(0, 1, part),
+                    east: east * change,
+                    south: south * change,
+                };
+            }
+        }
+
+        return null;
+    }
+
+    /** The land as it would be without buildings. */
+    private natural(x: number, z: number): number {
         const room = this.room(x, z);
         const bump = room === 0 ? 0 : room * bumps(x, z);
 
@@ -182,14 +252,23 @@ export class Ground {
         const room = this.room(x, z);
         const wide = noiseSlope(x * WIDE, z * WIDE);
         const small = noiseSlope(x * SMALL, z * SMALL);
+        const east =
+            this.mix(x, z, (node) => this.east[node]) +
+            room * (wide.east * WIDE * 0.6 + small.east * SMALL * 1.4);
+        const south =
+            this.mix(x, z, (node) => this.south[node]) +
+            room * (wide.south * WIDE * 0.6 + small.south * SMALL * 1.4);
+        const level = this.levelAt(x, z);
+
+        if (!level) {
+            return { east, south };
+        }
+
+        const up = level.y - this.natural(x, z);
 
         return {
-            east:
-                this.mix(x, z, (node) => this.east[node]) +
-                room * (wide.east * WIDE * 0.6 + small.east * SMALL * 1.4),
-            south:
-                this.mix(x, z, (node) => this.south[node]) +
-                room * (wide.south * WIDE * 0.6 + small.south * SMALL * 1.4),
+            east: east * (1 - level.share) + up * level.east,
+            south: south * (1 - level.share) + up * level.south,
         };
     }
 
@@ -353,6 +432,27 @@ export class Ground {
 
         return near + (far - near) * smoothstep(0, BLEND, distance);
     }
+}
+
+/** Meters to the walls of a headquarters, and the direction away from them. */
+function fromWallsOf(
+    site: { x: number; z: number },
+    x: number,
+    z: number,
+): { distance: number; east: number; south: number } {
+    const [cos, sin] = [Math.cos(FACES), Math.sin(FACES)];
+    const [dx, dz] = [x - site.x, z - site.z];
+    const beyond = (along: number, wall: number) =>
+        Math.sign(along) * Math.max(0, Math.abs(along) - wall);
+    const aside = beyond(dx * cos - dz * sin, WALLS[0]);
+    const ahead = beyond(dx * sin + dz * cos, WALLS[1]);
+    const distance = Math.hypot(aside, ahead);
+
+    return {
+        distance,
+        east: distance && (aside * cos + ahead * sin) / distance,
+        south: distance && (ahead * cos - aside * sin) / distance,
+    };
 }
 
 /**

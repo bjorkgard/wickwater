@@ -6,6 +6,9 @@ import { Button } from '@/components/ui/button';
 import type { PickedBy } from '@/game/render/picking';
 import type { WorldView } from '@/game/render/world-view';
 import type { Command } from '@/game/sim/engine';
+import { GOODS, KINDS, PEOPLE } from '@/game/sim/goods';
+import type { Stock } from '@/game/sim/goods';
+import { headquartersAt } from '@/game/sim/headquarters';
 import { neighbour } from '@/game/sim/map';
 import type { GameMap } from '@/game/sim/map';
 import {
@@ -58,10 +61,13 @@ const WHY_NOT: Record<RuleRefusal, string> = {
     'ground is not firm': 'A flag cannot stand on marsh, snow or lava',
     'timber is in the way': 'A tree is in the way',
     'stone is in the way': 'Stones are in the way',
+    'headquarters is in the way': 'A headquarters is in the way',
+    'land is not connected': 'Nobody can walk here from your headquarters',
     'flag is already here': 'There is already a flag here',
     'flag is too close': 'Too close to another flag',
     'flag is not here': 'There is no flag here',
     'flag is not yours': 'This flag belongs to another player',
+    'flag belongs to a headquarters': 'The flag of your headquarters',
     'flag is in the way': 'A flag is in the way',
     'road is in the way': 'Another road is in the way',
     'road is not here': 'There is no road here',
@@ -133,6 +139,7 @@ function Valley({ world }: { world: Choice }) {
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
     const [flags, setFlags] = useState<Flags | null>(null);
     const [roads, setRoads] = useState<Roads | null>(null);
+    const [stocks, setStocks] = useState<Stock[] | null>(null);
     const [plan, setPlan] = useState<Plan | null>(null);
     /** How far the view is turned, in radians. */
     const [turn, setTurn] = useState(0);
@@ -246,6 +253,10 @@ function Valley({ world }: { world: Choice }) {
                         setRoads(reply.roads);
                     }
 
+                    if (reply.stocks) {
+                        setStocks(reply.stocks);
+                    }
+
                     break;
                 case 'event':
                     if (reply.player === PLAYER) {
@@ -311,6 +322,7 @@ function Valley({ world }: { world: Choice }) {
                 const { createWorldView } =
                     await import('@/game/render/world-view');
                 opened = await createWorldView(canvas, map, {
+                    isSample: world.name === GROUNDS.name,
                     calm: matchMedia('(prefers-reduced-motion: reduce)')
                         .matches,
                     onProgress: (done, total) => {
@@ -360,7 +372,7 @@ function Valley({ world }: { world: Choice }) {
             canvas.remove();
             setPicture(null);
         };
-    }, [map, attempt, hasFailed]);
+    }, [map, attempt, hasFailed, world]);
 
     useEffect(() => {
         if (picture && snapshot) {
@@ -512,6 +524,7 @@ function Valley({ world }: { world: Choice }) {
                 >
                     Read fingerprint
                 </QuietButton>
+                {stocks && !hasFailed && <StockTable stock={stocks[PLAYER]} />}
                 <dl className="flex flex-wrap gap-x-6 gap-y-1 tabular-nums">
                     <Fact name="Map">
                         {world.label}, {world.nodes} by {world.nodes}
@@ -564,9 +577,21 @@ function SpotActions({
         return <p role="status">Pick a spot to place a flag</p>;
     }
 
+    const owner = headquartersAt(network.map, node);
+
+    if (owner !== -1) {
+        return (
+            <p role="status">
+                {owner === PLAYER
+                    ? 'Your headquarters'
+                    : 'The headquarters of another player'}
+            </p>
+        );
+    }
+
     const hasFlag = network.flags[node] !== -1;
     const reason = hasFlag
-        ? unflagRefusal(network.flags, PLAYER, node)
+        ? unflagRefusal(network, PLAYER, node)
         : flagRefusal(network, PLAYER, node);
 
     return (
@@ -583,7 +608,7 @@ function SpotActions({
                     {hasFlag ? 'Remove flag' : 'Place flag'}
                 </QuietButton>
             )}
-            {hasFlag && !reason && (
+            {network.flags[node] === PLAYER && (
                 <QuietButton
                     className={LIT}
                     onClick={(event) => {
@@ -681,6 +706,63 @@ function RoadActions({
             <p role="status" className={SAYS}>
                 {says}
             </p>
+        </>
+    );
+}
+
+/** What the own headquarters holds. It lies over the picture, so nothing moves. */
+function StockTable({ stock }: { stock: Stock }) {
+    const [isShown, setIsShown] = useState(false);
+
+    return (
+        <>
+            <QuietButton
+                aria-expanded={isShown}
+                onClick={() => setIsShown(!isShown)}
+            >
+                Stock
+            </QuietButton>
+            {isShown && (
+                <div
+                    role="region"
+                    aria-label="Stock of your headquarters"
+                    // It may scroll, and the keyboard must be able to do that.
+                    tabIndex={0}
+                    // 100% is the strip, so the rest of the window is the picture.
+                    className="absolute right-0 bottom-full left-0 max-h-[min(40dvh,calc(100dvh-100%))] overflow-y-auto border-t border-shallows bg-glaze px-4 py-3 focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-tallow focus-visible:outline-solid lg:right-auto lg:w-3xl"
+                >
+                    {[
+                        { title: 'Goods', kinds: Object.keys(GOODS) },
+                        { title: 'People', kinds: Object.keys(PEOPLE) },
+                    ].map(({ title, kinds }) => (
+                        <section key={title} className="mb-3 last:mb-0">
+                            <h2 className="mb-1 font-semibold">{title}</h2>
+                            <dl className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-x-6 gap-y-1 tabular-nums">
+                                {kinds.map((kind) => {
+                                    const count =
+                                        stock[
+                                            KINDS.findIndex((k) => k === kind)
+                                        ];
+
+                                    return (
+                                        count > 0 && (
+                                            <div
+                                                key={kind}
+                                                className="flex justify-between gap-2"
+                                            >
+                                                <dt className="text-fog first-letter:uppercase">
+                                                    {kind}
+                                                </dt>
+                                                <dd>{count}</dd>
+                                            </div>
+                                        )
+                                    );
+                                })}
+                            </dl>
+                        </section>
+                    ))}
+                </div>
+            )}
         </>
     );
 }

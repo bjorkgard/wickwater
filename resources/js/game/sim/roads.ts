@@ -1,4 +1,11 @@
-import { neighbour, RESOURCE, TERRAIN } from './map';
+import {
+    flagOf,
+    headquartersAt,
+    isConnected,
+    landRefusal,
+    STEEPEST,
+} from './headquarters';
+import { neighbour } from './map';
 import type { GameMap, MapSize } from './map';
 
 /** The player whose flag stands on each node, or -1. */
@@ -24,10 +31,13 @@ export type RuleRefusal =
     | 'ground is not firm'
     | 'timber is in the way'
     | 'stone is in the way'
+    | 'headquarters is in the way'
+    | 'land is not connected'
     | 'flag is already here'
     | 'flag is too close'
     | 'flag is not here'
     | 'flag is not yours'
+    | 'flag belongs to a headquarters'
     | 'flag is in the way'
     | 'road is in the way'
     | 'road is not here'
@@ -49,9 +59,6 @@ export const LONGEST_ROAD = 100;
 
 const SHORTEST_ROAD = 2;
 
-/** Decimeters that a step may go up or down. */
-const STEEPEST = 16;
-
 /** Ticks for one step on level ground or downhill. */
 const STEP_TICKS = 20;
 
@@ -61,15 +68,6 @@ const CLIMB_TICKS = 1;
 /** More ticks than any way takes. */
 const NEVER = 0x7fffffff;
 
-const FIRM = [
-    TERRAIN.grass,
-    TERRAIN.shore,
-    TERRAIN.rock,
-    TERRAIN.mountain,
-    TERRAIN.desert,
-    TERRAIN.wasteland,
-];
-
 export function noFlags(size: MapSize): Flags {
     return new Int8Array(size * size).fill(-1);
 }
@@ -78,21 +76,12 @@ export function noRoads(size: MapSize): Roads {
     return new Uint8Array(size * size);
 }
 
-/** Why nothing may stand on this ground, or null when it may. */
+/** Why nothing may be built on this ground, or null when it may. */
 function groundRefusal(map: GameMap, node: number): RuleRefusal | null {
-    if (map.water[node] > map.height[node]) {
-        return 'node is in water';
-    }
-
-    if (!FIRM.includes(map.terrain[node])) {
-        return 'ground is not firm';
-    }
-
-    if (map.resource[node] === RESOURCE.timber) {
-        return 'timber is in the way';
-    }
-
-    return map.resource[node] === RESOURCE.stone ? 'stone is in the way' : null;
+    return (
+        landRefusal(map, node) ??
+        (headquartersAt(map, node) === -1 ? null : 'headquarters is in the way')
+    );
 }
 
 /** Why this player may not place a flag here, or null when they may. */
@@ -121,13 +110,29 @@ export function flagRefusal(
     }
 
     // On a road of the same player it splits that road in two.
-    return [-1, player].includes(roadOwner(network, node))
-        ? null
-        : 'road is not yours';
+    if (![-1, player].includes(roadOwner(network, node))) {
+        return 'road is not yours';
+    }
+
+    return isConnected(map, player, node) ? null : 'land is not connected';
 }
 
 /** Why this player may not remove a flag here, or null when they may. */
 export function unflagRefusal(
+    { map, flags }: Network,
+    player: number,
+    node: number,
+): RuleRefusal | null {
+    return (
+        ownFlagRefusal(flags, player, node) ??
+        (node === flagOf(map.size, map.starts[player])
+            ? 'flag belongs to a headquarters'
+            : null)
+    );
+}
+
+/** Why this is no flag of this player, or null when it is. */
+function ownFlagRefusal(
     flags: Flags,
     player: number,
     node: number,
@@ -151,7 +156,7 @@ export function roadRefusal(
     steps: number[],
 ): RoadRefusal | null {
     const { map, flags } = network;
-    const refusal = unflagRefusal(flags, player, start);
+    const refusal = ownFlagRefusal(flags, player, start);
 
     if (refusal) {
         return { reason: refusal, node: start };
@@ -216,7 +221,7 @@ function endRefusal(
 ): RuleRefusal | null {
     return network.flags[node] === -1
         ? flagRefusal(network, player, node)
-        : unflagRefusal(network.flags, player, node);
+        : ownFlagRefusal(network.flags, player, node);
 }
 
 function middleRefusal(
@@ -380,7 +385,7 @@ export function findRoad(
 ): { steps: number[] } | RoadRefusal {
     const { map, flags } = network;
     const { size, height } = map;
-    const fromStart = unflagRefusal(flags, player, start);
+    const fromStart = ownFlagRefusal(flags, player, start);
 
     if (fromStart) {
         return { reason: fromStart, node: start };

@@ -3,6 +3,7 @@ import type { GameMap, MapSize } from './map';
 import {
     closeness,
     FINE,
+    nodeAt,
     noise,
     position,
     scatter,
@@ -99,7 +100,7 @@ export function sampleGrounds(): GameMap {
         groundWater: new Uint8Array(nodes),
         animals: new Uint8Array(nodes),
         harbors: [],
-        starts: STARTS.map(([x, y]) => nodeAt(x, y)),
+        starts: STARTS.map(([x, y]) => nodeAt(SIZE, x, y)),
     };
     const { height, water, terrain, flow } = map;
     const isWet = (node: number) => water[node] > height[node];
@@ -140,7 +141,7 @@ export function sampleGrounds(): GameMap {
     setLife(map);
 
     for (const [x, y] of HARBORS) {
-        let node = nodeAt(x, y);
+        let node = nodeAt(SIZE, x, y);
 
         while (!isWet(node + SIZE)) {
             node += SIZE;
@@ -150,10 +151,6 @@ export function sampleGrounds(): GameMap {
     }
 
     return map;
-}
-
-function nodeAt(x: number, y: number): number {
-    return Math.floor((y * SIZE) / 887) * SIZE + Math.floor(x / 8);
 }
 
 /** The river is level beside the marsh, so the pools there are as well. */
