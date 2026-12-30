@@ -31,7 +31,10 @@ export interface WorldViewOptions {
     /** The visitor asked for reduced motion. */
     calm: boolean;
     onProgress: (done: number, total: number) => void;
-    /** The graphics context is gone. Nothing is drawn after this. */
+    /**
+     * The graphics context is gone. Nothing is drawn after this. It may run
+     * before the view is there.
+     */
     onLost: () => void;
     /** The visitor clicked or tapped a node. */
     onPick: (node: number) => void;
@@ -122,6 +125,14 @@ export async function createWorldView(
 
         throw error;
     }
+
+    let isLost = false;
+    const lose = () => {
+        isLost = true;
+        renderer.setAnimationLoop(null);
+        onLost();
+    };
+    canvas.addEventListener('webglcontextlost', lose);
 
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     renderer.info.autoReset = false;
@@ -252,11 +263,11 @@ export async function createWorldView(
 
     const resizes = new ResizeObserver(resize);
     resizes.observe(frame);
-    const lose = () => {
+
+    // Lost while loading, so the loop must not start.
+    if (isLost) {
         renderer.setAnimationLoop(null);
-        onLost();
-    };
-    canvas.addEventListener('webglcontextlost', lose);
+    }
 
     return {
         setWind: (wind) => plants.setWind(wind),

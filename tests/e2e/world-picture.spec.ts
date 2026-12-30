@@ -170,6 +170,38 @@ test('the visitor sees the progress, and is told when the picture is lost', asyn
     ).toBeVisible();
 });
 
+test('the visitor is told when the picture is lost while it loads', async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const canvases = HTMLCanvasElement.prototype as {
+            getContext: (this: HTMLCanvasElement, ...all: unknown[]) => unknown;
+        };
+        const create = canvases.getContext;
+        canvases.getContext = function (...all) {
+            const context = create.apply(this, all);
+
+            // The page also tries WebGL on a canvas that is never shown.
+            if (this.isConnected && context instanceof WebGL2RenderingContext) {
+                setTimeout(() =>
+                    context.getExtension('WEBGL_lose_context')!.loseContext(),
+                );
+            }
+
+            return context;
+        };
+    });
+
+    await page.goto('/world');
+    const lost = page.getByText(
+        'The picture was lost. Reload to bring it back.',
+    );
+    await expect(lost).toBeVisible({ timeout: 60_000 });
+    // The rest of the loading must not hide it again.
+    await page.waitForTimeout(3000);
+    await expect(lost).toBeVisible();
+});
+
 test('leaving the valley frees all graphics memory', async ({ page }) => {
     const server = await serveModules();
 

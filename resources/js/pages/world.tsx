@@ -99,6 +99,7 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
         frame.prepend(canvas);
 
         let isGone = false;
+        let isLost = false;
         let opened: WorldView | null = null;
 
         const open = async () => {
@@ -124,6 +125,8 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
                         }
                     },
                     onLost: () => {
+                        isLost = true;
+
                         if (!isGone) {
                             setPictureState({ is: 'lost' });
                         }
@@ -144,10 +147,13 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
                     opened.dispose();
                 } else {
                     setPicture(opened);
-                    setPictureState({ is: 'open' });
+
+                    if (!isLost) {
+                        setPictureState({ is: 'open' });
+                    }
                 }
             } catch (error) {
-                if (!isGone) {
+                if (!isGone && !isLost) {
                     setPictureState({
                         is: 'incomplete',
                         file: error instanceof Error ? error.message : '',
