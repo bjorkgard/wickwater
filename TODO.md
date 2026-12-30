@@ -108,7 +108,7 @@ Current version: **0.2.0**
 - [x] **0.3.2** Extend the map model with gold, granite, ground water, wild animals, mountain, desert, wasteland, lava, islands and harbor places.
       Add new numbers at the end, raise the file version, and draw the new ground on a sample map of its own.
       Done when: the sample map is identical after saving and loading, and every new kind of ground can be told apart at a glance.
-- [ ] **0.3.3** Place and remove flags, the stops where roads meet.
+- [x] **0.3.3** Place and remove flags, the stops where roads meet.
       Done when: tests cover every placement rule.
 - [ ] **0.3.4** Build roads between flags with a live preview, slope limits and clear refusal reasons.
       Done when: valid roads can be built and invalid ones explain why not.

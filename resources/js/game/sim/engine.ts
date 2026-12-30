@@ -2,6 +2,8 @@ import { encode } from './map';
 import type { GameMap } from './map';
 import { createRng, nextRandom } from './random';
 import type { Rng } from './random';
+import { flagRefusal, noFlags, unflagRefusal } from './roads';
+import type { Flags, RuleRefusal } from './roads';
 
 export const TICKS_PER_SECOND = 10;
 
@@ -14,7 +16,7 @@ const STRONGEST_WIND = 8;
 const LIMIT_32_BIT = 0x100000000;
 
 // The place in this list is used for sorting and hashing. Add new ones at the end.
-const COMMAND_TYPES = ['mark'] as const;
+const COMMAND_TYPES = ['mark', 'flag', 'unflag'] as const;
 
 export interface Command {
     /** The tick that applies it. */
@@ -40,6 +42,8 @@ export interface Game {
     wind: Wind;
     /** The node each player has marked, or -1. */
     marks: Int32Array<ArrayBuffer>;
+    /** Every change makes a new array, so another one means other flags. */
+    flags: Flags;
     map: GameMap;
     /** Commands that wait for their tick, in the order they will be applied. */
     queue: Command[];
@@ -53,6 +57,13 @@ export type Refusal =
     | 'type is unknown'
     | 'node is off the map';
 
+/** A command that the rules refused in its tick. It is not part of the game. */
+export interface CommandRefused {
+    player: number;
+    seq: number;
+    reason: RuleRefusal;
+}
+
 export function createGame(seed: number, map: GameMap): Game {
     const rng = createRng(seed);
 
@@ -64,12 +75,16 @@ export function createGame(seed: number, map: GameMap): Game {
             strength: nextRandom(rng) % (STRONGEST_WIND + 1),
         },
         marks: new Int32Array(PLAYERS).fill(-1),
+        flags: noFlags(map.size),
         map,
         queue: [],
     };
 }
 
-/** Returns why the command was refused, or null when it is accepted. */
+/**
+ * Returns why the command was refused, or null when it is accepted. The rules of
+ * the game are checked later, in its tick, because the world may change first.
+ */
 export function enqueue(game: Game, command: Command): Refusal | null {
     const refusal = refusalOf(game, command);
 
@@ -133,17 +148,57 @@ function compare(a: Command, b: Command): number {
     );
 }
 
-/** Runs exactly one tick. */
-export function step(game: Game): void {
+/** Runs exactly one tick. Returns what the rules refused, in order. */
+export function step(game: Game): CommandRefused[] {
+    const refused: CommandRefused[] = [];
+
     while (game.queue[0]?.tick === game.tick) {
-        const { player, node } = game.queue.shift()!;
-        game.marks[player] = node;
+        const command = game.queue.shift()!;
+        const reason = apply(game, command);
+
+        if (reason) {
+            const { player, seq } = command;
+            refused.push({ player, seq, reason });
+        }
     }
 
     game.tick++;
 
     if (game.tick % WIND_TICKS === 0) {
         turnWind(game);
+    }
+
+    return refused;
+}
+
+/** Returns why the rules refused the command, or null when it is done. */
+function apply(
+    game: Game,
+    { player, type, node }: Command,
+): RuleRefusal | null {
+    switch (type) {
+        case 'mark':
+            game.marks[player] = node;
+
+            return null;
+        case 'flag': {
+            const refusal = flagRefusal(game.map, game.flags, node);
+
+            if (!refusal) {
+                game.flags = game.flags.with(node, player);
+            }
+
+            return refusal;
+        }
+        case 'unflag': {
+            const refusal = unflagRefusal(game.flags, player, node);
+
+            if (!refusal) {
+                game.flags = game.flags.with(node, -1);
+            }
+
+            return refusal;
+        }
     }
 }
 
@@ -162,7 +217,7 @@ function turnWind({ rng, wind }: Game): void {
 
 /** A 32-bit fingerprint (FNV-1a) of the whole state, waiting commands included. */
 export function hash(game: Game): number {
-    const { tick, rng, wind, marks, queue, map } = game;
+    const { tick, rng, wind, marks, flags, queue, map } = game;
     let result = 0x811c9dc5;
 
     const addByte = (byte: number) => {
@@ -179,6 +234,7 @@ export function hash(game: Game): number {
     add(wind.direction);
     add(wind.strength);
     marks.forEach(add);
+    flags.forEach((owner) => addByte(owner & 255));
     add(queue.length);
 
     for (const command of queue) {

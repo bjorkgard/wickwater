@@ -24,6 +24,9 @@ declare global {
     }
 }
 
+/** The page answers between two frames, and each may take seconds here. */
+const patiently = expect.configure({ timeout: 120_000 });
+
 const newGround = /sand_01|mud_cracked_dry_03|burned_ground_01/;
 
 // Draws without a graphics card, as in CI, so the window is small. With reduced
@@ -124,6 +127,150 @@ test('the valley is drawn from our own files, and a click marks a node', async (
     });
     expect(changed).toBeGreaterThan(10);
     expect(problems).toEqual([]);
+});
+
+test('a flag is placed and removed with the mouse, and a refusal is read', async ({
+    page,
+}) => {
+    await openValley(page);
+    const { x, y, width, height } = (await page
+        .locator('canvas')
+        .boundingBox())!;
+    const [flagX, flagY] = [x + width * 0.1, y + height * 0.75];
+    const place = page.getByRole('button', { name: 'Place flag' });
+    const remove = page.getByRole('button', { name: 'Remove flag' });
+    const said = page
+        .getByRole('group', { name: 'Picked spot' })
+        .getByRole('status');
+    /** The picture with the pointer off it, so no ring follows it. */
+    const picture = async () => {
+        await page.getByRole('button', { name: 'Pause' }).hover();
+        await frames(page, 3);
+
+        return (await page.locator('canvas').screenshot()).toString('base64');
+    };
+
+    await patiently(said).toHaveText('Pick a spot to place a flag');
+    await patiently(place).toBeHidden();
+    await page.mouse.click(flagX, flagY);
+    await patiently(place).toBeVisible();
+    const size = (await place.boundingBox())!;
+    expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44);
+    const empty = await picture();
+
+    await place.click();
+    await patiently(remove).toBeVisible();
+    await patiently(place).toBeHidden();
+    const changed = await page.evaluate(changedPixels, {
+        pictures: [empty, await picture()],
+        left: flagX - x - 30,
+        top: flagY - y - 45,
+        side: 60,
+    });
+    expect(changed).toBeGreaterThan(5);
+
+    await test.step('the page says why a neighbour cannot have one', async () => {
+        await page.mouse.click(flagX - 20, flagY);
+        await patiently(said).toHaveText('Too close to another flag');
+        await patiently(place).toBeHidden();
+        await patiently(remove).toBeHidden();
+    });
+
+    await page.mouse.click(flagX, flagY);
+    await patiently(remove).toBeVisible();
+    await remove.click();
+    await patiently(place).toBeVisible();
+});
+
+test('a flag is placed and removed with the keyboard alone', async ({
+    page,
+}) => {
+    await openValley(page);
+    const place = page.getByRole('button', { name: 'Place flag' });
+    const remove = page.getByRole('button', { name: 'Remove flag' });
+
+    await page.keyboard.press('Tab');
+    await patiently(page.locator('canvas')).toBeFocused();
+
+    // The middle of the picture opens on the river, so walk to its bank.
+    for (const way of ['Left', 'Left', 'Left', 'Down', 'Down']) {
+        await page.keyboard.press(`Arrow${way}`);
+    }
+
+    await frames(page, 2);
+    await page.keyboard.press('Enter');
+    await patiently(place).toBeVisible();
+
+    await page.keyboard.press('Tab');
+    await patiently(place).toBeFocused();
+    await page.keyboard.press('Enter');
+    // It is still the same button, so the keyboard does not lose its place.
+    await patiently(remove).toBeFocused();
+    await page.keyboard.press('Enter');
+    await patiently(place).toBeFocused();
+
+    await test.step('the page says what the engine refused in its tick', async () => {
+        // While the game stands still, the same command can be given twice.
+        for (const key of ['Tab', 'Enter', 'Shift+Tab', 'Enter', 'Enter']) {
+            await page.keyboard.press(key);
+        }
+
+        const said = page.getByText('There is already a flag here');
+        await patiently(said).toBeHidden();
+        await page.getByRole('button', { name: 'Normal speed' }).press('Enter');
+        await patiently(said).toBeVisible();
+        await patiently(remove).toBeVisible();
+    });
+});
+
+test('a late refusal is not shown at another spot', async ({ page }) => {
+    await openValley(page);
+    const { x, y, width, height } = (await page
+        .locator('canvas')
+        .boundingBox())!;
+    const place = page.getByRole('button', { name: 'Place flag' });
+    await page.mouse.click(x + width * 0.1, y + height * 0.75);
+    await patiently(place).toBeVisible();
+
+    // The second command is refused as soon as the game goes on.
+    await page.getByRole('button', { name: 'Pause' }).click();
+    await place.press('Enter');
+    await place.press('Enter');
+    await page.mouse.click(x + width * 0.3, y + height * 0.75);
+    await frames(page, 3);
+    await page.getByRole('button', { name: 'Normal speed' }).click();
+
+    await patiently(
+        page.getByRole('group', { name: 'Picked spot' }).getByRole('status'),
+    ).toHaveText('A flag cannot stand on marsh, snow or lava');
+});
+
+test('a double click places a flag and leaves it standing', async ({
+    page,
+}) => {
+    await openValley(page);
+    const { x, y, width, height } = (await page
+        .locator('canvas')
+        .boundingBox())!;
+    const place = page.getByRole('button', { name: 'Place flag' });
+    const remove = page.getByRole('button', { name: 'Remove flag' });
+    await page.mouse.click(x + width * 0.1, y + height * 0.75);
+    await patiently(place).toBeVisible();
+    const box = (await place.boundingBox())!;
+    const click = () => page.mouse.click(box.x + 20, box.y + 20);
+
+    // No more frames, or the button would change too late for the second click.
+    await page.evaluate(() => {
+        window.requestAnimationFrame = () => 0;
+    });
+    await click();
+    await page.waitForTimeout(200);
+    await click();
+    await page.waitForTimeout(1000);
+    await expect(remove).toBeVisible();
+
+    await click();
+    await patiently(place).toBeVisible();
 });
 
 test('the sample map draws its new ground from three more scans', async ({
@@ -319,6 +466,11 @@ test('leaving a map frees all graphics memory', async ({ page }) => {
                     await new Promise(requestAnimationFrame);
                 }
 
+                // One flag for each player.
+                const flags = new Int8Array(128 * 128).fill(-1);
+                flags.set([0, -1, 1, -1, 2, -1, 3], 5000);
+                bench.view.setFlags(flags);
+                await new Promise(requestAnimationFrame);
                 const before = { ...bench.memory };
                 const context = document
                     .querySelector('canvas')!

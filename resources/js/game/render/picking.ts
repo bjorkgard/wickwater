@@ -156,7 +156,7 @@ export interface PickingOptions {
     onPick: (node: number) => void;
 }
 
-/** Follows the pointer, tells clicks from drags, and draws the two markers. */
+/** Follows pointer and keys, tells clicks from drags, and draws two markers. */
 export class Picking {
     /** Add these to the scene. */
     readonly markers: Mesh[];
@@ -225,6 +225,19 @@ export class Picking {
         canvas.addEventListener('pointercancel', () => (this.press = null), {
             signal,
         });
+        // The arrow keys move the view, and Enter picks what is in its middle.
+        canvas.addEventListener(
+            'keydown',
+            (event) => {
+                if (event.key === 'Enter') {
+                    this.click = new Vector2(
+                        canvas.clientWidth / 2,
+                        canvas.clientHeight / 2,
+                    );
+                }
+            },
+            { signal },
+        );
         canvas.addEventListener(
             'pointerleave',
             () => {

@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { createGame, enqueue, hash, step } from './engine';
-import type { Command, Game } from './engine';
+import type { Command, CommandRefused, Game } from './engine';
 import { REPLAY, REPLAY_HASH } from './replay';
 import { testValley } from './test-valley';
 
-// No rule changes the map yet, so the games can share one.
+// No rule changes the map yet, so the games can share one. A flag may stand on
+// 6169 and on the three nodes east of it, and on 7016 and 8240.
 const valley = testValley(REPLAY.size);
 
-function play(seed: number, commands: Command[], ticks: number): Game {
+function play(
+    seed: number,
+    commands: Command[],
+    ticks: number,
+    events: CommandRefused[] = [],
+): Game {
     const game = createGame(seed, valley);
 
     for (const command of commands) {
@@ -15,7 +21,7 @@ function play(seed: number, commands: Command[], ticks: number): Game {
     }
 
     while (game.tick < ticks) {
-        step(game);
+        events.push(...step(game));
     }
 
     return game;
@@ -49,16 +55,20 @@ describe('10,000 ticks', () => {
                 ...commands[i],
                 node: commands[i].node + 1,
             });
-            const isLastOfPlayer = !commands
-                .slice(i + 1)
-                .some(
-                    ({ player, tick }) =>
-                        player === commands[i].player && tick < ticks,
-                );
+            const isReplaced =
+                commands[i].type === 'mark' &&
+                commands
+                    .slice(i + 1)
+                    .some(
+                        ({ type, player, tick }) =>
+                            type === 'mark' &&
+                            player === commands[i].player &&
+                            tick < ticks,
+                    );
 
             // A mark that was replaced later leaves no trace, as it should.
             expect(hash(play(seed, changed, ticks)) !== REPLAY_HASH).toBe(
-                isLastOfPlayer,
+                !isReplaced,
             );
         }
     });
@@ -165,6 +175,108 @@ describe('commands', () => {
     });
 });
 
+describe('flags', () => {
+    const flag = (change: Partial<Command> = {}) =>
+        mark({ type: 'flag', node: 6169, ...change });
+    const unflag = (change: Partial<Command> = {}) =>
+        flag({ type: 'unflag', tick: 4, ...change });
+    const owners = ({ flags }: Game) =>
+        [...flags.entries()].filter(([, owner]) => owner !== -1);
+
+    it('are placed and removed by their owner', () => {
+        const events: CommandRefused[] = [];
+        const commands = [flag({ player: 2 }), unflag({ player: 2 })];
+
+        expect(owners(play(1, commands, 3, events))).toEqual([]);
+        expect(owners(play(1, commands, 4, events))).toEqual([[6169, 2]]);
+        expect(owners(play(1, commands, 5, events))).toEqual([]);
+        expect(events).toEqual([]);
+    });
+
+    it('that the rules refuse change nothing and are reported in order', () => {
+        const events: CommandRefused[] = [];
+        const game = play(
+            1,
+            [
+                unflag({ player: 1, seq: 7 }),
+                flag({ player: 1, seq: 8, node: 6170 }),
+                flag({ player: 3, seq: 0 }),
+                flag({ player: 0, seq: 5 }),
+                // Accepted, so nothing is said about it.
+                flag({ player: 1, seq: 9, node: 6171 }),
+            ],
+            10,
+            events,
+        );
+
+        expect(events).toEqual([
+            { player: 1, seq: 8, reason: 'flag is too close' },
+            { player: 3, seq: 0, reason: 'flag is already here' },
+            { player: 1, seq: 7, reason: 'flag is not yours' },
+        ]);
+        expect(owners(game)).toEqual([
+            [6169, 0],
+            [6171, 1],
+        ]);
+    });
+
+    it('are judged when their tick comes, not when they arrive', () => {
+        const game = play(1, [flag()], 4);
+
+        // The place is taken now and free again by then.
+        expect(enqueue(game, flag({ player: 1, tick: 6 }))).toBeNull();
+        expect(enqueue(game, unflag({ tick: 5 }))).toBeNull();
+
+        const events = Array.from({ length: 4 }, () => step(game)).flat();
+        expect(events).toEqual([]);
+        expect(owners(game)).toEqual([[6169, 1]]);
+    });
+
+    it('are new when they change, and the same when they do not', () => {
+        const game = play(1, [flag()], 3);
+        const before = game.flags;
+        step(game);
+        const after = game.flags;
+        expect(after).not.toBe(before);
+        expect(before[6169]).toBe(-1);
+
+        enqueue(game, flag({ tick: 4 }));
+        step(game);
+        expect(game.flags).toBe(after);
+    });
+
+    it('that are equal give an equal hash, however they came to be', () => {
+        const one = play(
+            1,
+            [flag({ node: 6169 }), flag({ node: 7016, player: 1 })],
+            10,
+        );
+        const other = play(
+            1,
+            [
+                flag({ node: 7016, player: 1, tick: 0 }),
+                flag({ node: 8240, tick: 1 }),
+                // Refused: a refusal is not part of the game.
+                flag({ node: 8240, tick: 2 }),
+                unflag({ node: 8240, tick: 3 }),
+                flag({ node: 6169, tick: 8 }),
+            ],
+            10,
+        );
+
+        expect(hash(other)).toBe(hash(one));
+        expect(hash(play(1, [], 10))).not.toBe(hash(one));
+    });
+
+    it('of another player or on another node give another hash', () => {
+        const hashes = [flag(), flag({ player: 1 }), flag({ node: 6170 })].map(
+            (command) => hash(play(1, [command], 10)),
+        );
+
+        expect(new Set(hashes).size).toBe(3);
+    });
+});
+
 describe('the hash', () => {
     it('covers every part of the state', () => {
         const changes: ((game: Game) => void)[] = [
@@ -174,6 +286,8 @@ describe('the hash', () => {
             (game) => game.wind.direction++,
             (game) => game.wind.strength++,
             (game) => game.marks[3]++,
+            (game) => game.flags[0]++,
+            (game) => game.flags[game.flags.length - 1]++,
             (game) => game.map.height[0]++,
             (game) => game.map.amount[game.map.amount.length - 1]++,
         ];

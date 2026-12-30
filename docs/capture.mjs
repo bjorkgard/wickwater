@@ -16,9 +16,11 @@ const SHOTS = [
     { file: 'settlers', view: 'Settlers', hour: 'Day' },
 ];
 // query: what follows /world. far: from high up and far away, looking north.
+// flag: close to a flag placed in the middle.
 const GAME_SHOTS = [
     { file: 'game-valley', query: '' },
     { file: 'game-grounds', query: '?map=grounds', far: true },
+    { file: 'game-flag', query: '', flag: true },
 ];
 const ALL = [...SHOTS, ...GAME_SHOTS].map((shot) => shot.file);
 
@@ -147,7 +149,7 @@ try {
         );
     }
 
-    for (const { file, query, far = false } of gameShots) {
+    for (const { file, query, far = false, flag = false } of gameShots) {
         await page.goto(GAME + query);
         await page.locator('canvas').waitFor({ timeout: 120_000 });
         await page
@@ -170,6 +172,33 @@ try {
             }
 
             // Off the picture, so no ring is drawn under the pointer.
+            await page.mouse.move(800, 895);
+        }
+
+        if (flag) {
+            const place = page.getByRole('button', { name: 'Place flag' });
+            await page.locator('canvas').focus();
+            await page.keyboard.press('Enter');
+            await page.waitForTimeout(1000);
+
+            // Moves the view until a flag may stand in the middle.
+            for (let i = 0; i < 20 && !(await place.isVisible()); i++) {
+                await page.keyboard.down('ArrowLeft');
+                await page.waitForTimeout(400);
+                await page.keyboard.up('ArrowLeft');
+                await page.waitForTimeout(500);
+                await page.keyboard.press('Enter');
+                await page.waitForTimeout(1000);
+            }
+
+            await place.click();
+            await page.mouse.move(800, 415);
+
+            for (let turn = 0; turn < 12; turn++) {
+                await page.mouse.wheel(0, -400);
+                await page.waitForTimeout(100);
+            }
+
             await page.mouse.move(800, 895);
         }
 

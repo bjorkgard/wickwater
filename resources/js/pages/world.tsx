@@ -1,10 +1,13 @@
 import { Head, usePage } from '@inertiajs/react';
 import { TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
 import { Button } from '@/components/ui/button';
-import type { GameMap } from '@/game/sim/map';
 import type { WorldView } from '@/game/render/world-view';
+import type { Command } from '@/game/sim/engine';
+import type { GameMap } from '@/game/sim/map';
+import { flagRefusal, unflagRefusal } from '@/game/sim/roads';
+import type { Flags, RuleRefusal } from '@/game/sim/roads';
 import { openSim } from '@/game/worker/client';
 import type { Sim } from '@/game/worker/client';
 import type { Snapshot, Speed } from '@/game/worker/runner';
@@ -30,6 +33,20 @@ const SPEEDS: { label: string; speed: Speed }[] = [
 const SEED = 1;
 /** Until players exist, the visitor is the first one. */
 const PLAYER = 0;
+
+/** Milliseconds in which two clicks on one button count as one. */
+const DOUBLE_CLICK = 500;
+
+const WHY_NOT: Record<RuleRefusal, string> = {
+    'node is in water': 'A flag cannot stand in water',
+    'ground is not firm': 'A flag cannot stand on marsh, snow or lava',
+    'timber is in the way': 'A tree is in the way',
+    'stone is in the way': 'Stones are in the way',
+    'flag is already here': 'There is already a flag here',
+    'flag is too close': 'Too close to another flag',
+    'flag is not here': 'There is no flag here',
+    'flag is not yours': 'This flag belongs to another player',
+};
 
 type PictureState =
     | { is: 'opening'; progress?: string }
@@ -59,9 +76,16 @@ export default function World() {
 function Valley({ world }: { world: Choice }) {
     const frameRef = useRef<HTMLDivElement>(null);
     const simRef = useRef<Sim>(null);
-    const clicks = useRef(0);
+    /** The node of every command so far. Its place in the list is its seq. */
+    const ordered = useRef<number[]>([]);
     const [map, setMap] = useState<GameMap | null>(null);
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+    const [flags, setFlags] = useState<Flags | null>(null);
+    /** Why the last refused command of this player failed, and where. */
+    const [refused, setRefused] = useState<{
+        node: number;
+        reason: RuleRefusal;
+    } | null>(null);
     const [speed, setSpeed] = useState<Speed>(1);
     const [fingerprint, setFingerprint] = useState('');
     const [hasFailed, setHasFailed] = useState(false);
@@ -79,6 +103,20 @@ function Valley({ world }: { world: Choice }) {
                     break;
                 case 'snapshot':
                     setSnapshot(reply);
+
+                    if (reply.flags) {
+                        setFlags(reply.flags);
+                    }
+
+                    break;
+                case 'event':
+                    if (reply.player === PLAYER) {
+                        setRefused({
+                            node: ordered.current[reply.seq],
+                            reason: reply.reason,
+                        });
+                    }
+
                     break;
                 case 'hash':
                     setFingerprint(`${reply.hash} at tick ${reply.tick}`);
@@ -109,7 +147,12 @@ function Valley({ world }: { world: Choice }) {
 
         // A canvas serves one picture only, so each one gets its own.
         const canvas = document.createElement('canvas');
-        canvas.className = 'absolute inset-0 size-full';
+        canvas.className =
+            'absolute inset-0 size-full outline-none focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-tallow focus-visible:outline-solid';
+        canvas.tabIndex = 0;
+        canvas.role = 'application';
+        canvas.ariaLabel =
+            'The valley. Arrow keys move the view, Enter picks the spot in the middle.';
         frame.prepend(canvas);
 
         let isGone = false;
@@ -145,16 +188,10 @@ function Valley({ world }: { world: Choice }) {
                             setPictureState({ is: 'lost' });
                         }
                     },
-                    onPick: (node) =>
-                        simRef.current?.send({
-                            type: 'command',
-                            command: {
-                                player: PLAYER,
-                                seq: clicks.current++,
-                                type: 'mark',
-                                node,
-                            },
-                        }),
+                    onPick: (node) => {
+                        setRefused(null);
+                        order(simRef.current, ordered, 'mark', node);
+                    },
                 });
 
                 if (isGone) {
@@ -193,6 +230,12 @@ function Valley({ world }: { world: Choice }) {
         }
     }, [picture, snapshot]);
 
+    useEffect(() => {
+        if (picture && flags) {
+            picture.setFlags(flags);
+        }
+    }, [picture, flags]);
+
     const changeSpeed = (next: Speed) => {
         simRef.current?.send({ type: 'speed', speed: next });
         setSpeed(next);
@@ -221,6 +264,28 @@ function Valley({ world }: { world: Choice }) {
                 aria-label="Test controls"
                 className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-shallows bg-glaze px-4 py-3 text-[15px]"
             >
+                {/* Always one full row, or the picture would change its size at every click. */}
+                <div
+                    role="group"
+                    aria-label="Picked spot"
+                    className="flex min-h-11 basis-full items-center gap-3"
+                >
+                    {map && flags && pictureState.is === 'open' && (
+                        <SpotActions
+                            map={map}
+                            flags={flags}
+                            node={picked}
+                            refused={
+                                refused?.node === picked ? refused.reason : null
+                            }
+                            disabled={hasFailed}
+                            onOrder={(type) => {
+                                setRefused(null);
+                                order(simRef.current, ordered, type, picked);
+                            }}
+                        />
+                    )}
+                </div>
                 <div
                     role="group"
                     aria-label="Speed"
@@ -262,6 +327,78 @@ function Valley({ world }: { world: Choice }) {
                 </dl>
             </section>
         </main>
+    );
+}
+
+function order(
+    sim: Sim | null,
+    ordered: RefObject<number[]>,
+    type: Command['type'],
+    node: number,
+): void {
+    const seq = ordered.current.push(node) - 1;
+    sim?.send({
+        type: 'command',
+        command: { player: PLAYER, seq, type, node },
+    });
+}
+
+/** What can be done at the picked node, or why nothing can. */
+function SpotActions({
+    map,
+    flags,
+    node,
+    refused,
+    disabled,
+    onOrder,
+}: {
+    map: GameMap;
+    flags: Flags;
+    node: number;
+    refused: RuleRefusal | null;
+    disabled: boolean;
+    onOrder: (type: 'flag' | 'unflag') => void;
+}) {
+    const lastClick = useRef(-Infinity);
+    const isPicked = node !== -1;
+    const hasFlag = isPicked && flags[node] !== -1;
+    let reason: RuleRefusal | null = null;
+
+    if (isPicked) {
+        reason = hasFlag
+            ? unflagRefusal(flags, PLAYER, node)
+            : flagRefusal(map, flags, node);
+    }
+
+    const said = refused ?? reason;
+
+    return (
+        <>
+            {isPicked && !reason && (
+                <QuietButton
+                    className={hasFlag ? '' : 'bg-wick text-soot hover:bg-wick'}
+                    disabled={disabled}
+                    onClick={({ detail, timeStamp }) => {
+                        const waited = timeStamp - lastClick.current;
+                        lastClick.current = timeStamp;
+
+                        // The button changes under the pointer, so the second
+                        // half of a double click would undo the first. Keys
+                        // have no detail and always count.
+                        if (detail === 0 || waited > DOUBLE_CLICK) {
+                            onOrder(hasFlag ? 'unflag' : 'flag');
+                        }
+                    }}
+                >
+                    {hasFlag ? 'Remove flag' : 'Place flag'}
+                </QuietButton>
+            )}
+            <p role="status">
+                {isPicked
+                    ? said && WHY_NOT[said]
+                    : 'Pick a spot to place a flag'}
+            </p>
+        </>
     );
 }
 

@@ -5,7 +5,13 @@ import {
     step,
     TICKS_PER_SECOND,
 } from '../sim/engine';
-import type { Command, Game, Refusal, Wind } from '../sim/engine';
+import type {
+    Command,
+    CommandRefused,
+    Game,
+    Refusal,
+    Wind,
+} from '../sim/engine';
 import type { GameMap, MapSize } from '../sim/map';
 import { sampleGrounds } from '../sim/sample-grounds';
 import { testValley } from '../sim/test-valley';
@@ -38,6 +44,8 @@ export interface Snapshot {
     tick: number;
     wind: Wind;
     marks: Game['marks'];
+    /** Left out when they are the same as in the snapshot before. */
+    flags?: Game['flags'];
 }
 
 export type Reply =
@@ -45,6 +53,8 @@ export type Reply =
     | ({ type: 'snapshot' } & Snapshot)
     | { type: 'accepted'; command: Command }
     | { type: 'refused'; reason: Refusal }
+    /** The rules refused an accepted command when its tick came. */
+    | ({ type: 'event' } & CommandRefused)
     | { type: 'hash'; tick: number; hash: number }
     | { type: 'failed'; message: string };
 
@@ -57,6 +67,7 @@ export class Runner {
     private nextTickAt = 0;
     private lastSnapshotAt = -Infinity;
     private lastSnapshotTick = -1;
+    private sentFlags: Game['flags'] | null = null;
 
     constructor(
         private readonly now: () => number,
@@ -140,8 +151,15 @@ export class Runner {
         const snapshotAt = this.lastSnapshotAt + MS_BETWEEN_SNAPSHOTS;
 
         if (game.tick !== this.lastSnapshotTick && this.now() >= snapshotAt) {
-            const { tick, wind, marks } = game;
-            this.post({ type: 'snapshot', tick, wind, marks });
+            const { tick, wind, marks, flags } = game;
+            this.post({
+                type: 'snapshot',
+                tick,
+                wind,
+                marks,
+                ...(flags !== this.sentFlags && { flags }),
+            });
+            this.sentFlags = flags;
             this.lastSnapshotAt = this.now();
             this.lastSnapshotTick = tick;
         }
@@ -168,7 +186,7 @@ export class Runner {
         const end = this.now() + SLICE_MS;
 
         while (game.tick !== this.goal && this.now() < end) {
-            step(game);
+            this.step(game);
         }
 
         if (game.tick === this.goal) {
@@ -181,12 +199,18 @@ export class Runner {
         const now = this.now();
 
         for (let i = 0; i < MAX_CATCH_UP_TICKS && now >= this.nextTickAt; i++) {
-            step(game);
+            this.step(game);
             this.nextTickAt += MS_PER_TICK;
         }
 
         if (now >= this.nextTickAt) {
             this.nextTickAt = now + MS_PER_TICK;
+        }
+    }
+
+    private step(game: Game): void {
+        for (const refused of step(game)) {
+            this.post({ type: 'event', ...refused });
         }
     }
 

@@ -6,12 +6,14 @@ import {
 } from 'three';
 import type { Wind } from '../sim/engine';
 import type { GameMap } from '../sim/map';
+import type { Flags } from '../sim/roads';
 import { MapCamera } from './camera';
 import { Ground } from './ground';
 import { Files, Look, sky } from './look.js';
 import { Picking } from './picking';
 import { createPlants } from './plants';
 import { Quality } from './quality';
+import { FlagMeshes } from './roads';
 import { createTerrain, harborPosts, partsOf, simplifyFar } from './terrain';
 import { Water } from './water';
 
@@ -36,7 +38,7 @@ export interface WorldViewOptions {
      * before the view is there.
      */
     onLost: () => void;
-    /** The visitor clicked or tapped a node. */
+    /** The visitor picked a node by mouse, finger or keyboard. */
     onPick: (node: number) => void;
 }
 
@@ -44,6 +46,8 @@ export interface WorldView {
     setWind: (wind: Wind) => void;
     /** The node to keep marked, or -1. */
     setMark: (node: number) => void;
+    /** The flags to draw. */
+    setFlags: (flags: Flags) => void;
     /** Kept up to date while the view runs. */
     stats: {
         fps: number;
@@ -93,6 +97,7 @@ export async function createWorldView(
     const water = new Water(ground);
     // Few and small, so they stay as they are at any distance.
     const props = [water.stoneMesh(files), ...harborPosts(ground, files)];
+    const flagMeshes = new FlagMeshes(ground, files);
     let renderer: WebGLRenderer;
     let sun;
     let terrain;
@@ -155,7 +160,7 @@ export async function createWorldView(
         terrain,
         onPick,
     });
-    scene.add(...picking.markers);
+    scene.add(...picking.markers, flagMeshes.group);
     let shadowReach = 0;
     const move = () => {
         view.update();
@@ -248,6 +253,7 @@ export async function createWorldView(
 
         if (!calm) {
             water.time.value = now / 1000;
+            flagMeshes.time.value = now / 1000;
         }
 
         move();
@@ -277,6 +283,7 @@ export async function createWorldView(
     return {
         setWind: (wind) => plants.setWind(wind),
         setMark: (node) => picking.setMark(node),
+        setFlags: (flags) => flagMeshes.show(flags),
         stats,
         dispose: () => {
             canvas.removeEventListener('webglcontextlost', lose);
@@ -292,6 +299,7 @@ export async function createWorldView(
             }
 
             plants.dispose();
+            flagMeshes.dispose();
 
             for (const mesh of props) {
                 mesh.geometry.dispose();

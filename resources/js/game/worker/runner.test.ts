@@ -167,13 +167,41 @@ describe('snapshots', () => {
 
     it('holds tick, wind and marks but not the map', () => {
         start();
-        letPass(100);
+        letPass(200);
 
-        expect(Object.keys(sent('snapshot')[0]).sort()).toEqual([
+        expect(Object.keys(sent('snapshot')[1]).sort()).toEqual([
             'marks',
             'tick',
             'type',
             'wind',
+        ]);
+    });
+
+    it('holds the flags at first, and then only when they have changed', () => {
+        const flag = { player: 1, type: 'flag', node: 6169 } as const;
+        start();
+        letPass(500);
+        runner.receive({ type: 'command', command: { ...flag, seq: 0 } });
+        letPass(500);
+        // Refused, so the flags stay as they are.
+        runner.receive({ type: 'command', command: { ...flag, seq: 1 } });
+        letPass(500);
+
+        const withFlags = sent('snapshot').filter(({ flags }) => flags);
+        expect(withFlags.map(({ flags }) => flags![6169])).toEqual([-1, 1]);
+        expect(withFlags.map((snapshot) => snapshot.tick)).toEqual([0, 6]);
+        expect(sent('snapshot')).toHaveLength(16);
+    });
+
+    it('holds the flags again after a new start', () => {
+        start(true);
+        letPass(100);
+        start(true);
+        letPass(100);
+
+        expect(sent('snapshot').map(({ flags }) => flags?.length)).toEqual([
+            REPLAY.size ** 2,
+            REPLAY.size ** 2,
         ]);
     });
 });
@@ -211,6 +239,49 @@ describe('commands', () => {
         ]);
         expect(sent('accepted')).toEqual([]);
     });
+});
+
+describe('events', () => {
+    const flag = { type: 'flag', node: 6169 } as const;
+    const refusals = [
+        { type: 'event', player: 1, seq: 4, reason: 'flag is already here' },
+        { type: 'event', player: 2, seq: 3, reason: 'flag is already here' },
+    ];
+
+    it.each(['at normal speed', 'at top speed', 'on the way to a tick'])(
+        'tell which commands the rules refused, %s',
+        (how) => {
+            start(true);
+
+            for (const [player, seq] of [
+                [2, 3],
+                [1, 4],
+                [0, 5],
+            ]) {
+                runner.receive({
+                    type: 'command',
+                    command: { ...flag, player, seq },
+                });
+            }
+
+            letPass(500);
+            expect(sent('accepted')).toHaveLength(3);
+            expect(sent('event')).toEqual([]);
+
+            if (how === 'on the way to a tick') {
+                runner.receive({ type: 'runTo', tick: 5 });
+            } else {
+                runner.receive({
+                    type: 'speed',
+                    speed: how === 'at top speed' ? 'top' : 1,
+                });
+            }
+
+            msPerLook = 0.5;
+            letPass(500);
+            expect(sent('event')).toEqual(refusals);
+        },
+    );
 });
 
 describe('runTo', () => {
