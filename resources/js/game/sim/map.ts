@@ -3,7 +3,18 @@ export const MAP_SIZES = [128, 192, 256] as const;
 export type MapSize = (typeof MAP_SIZES)[number];
 
 // These numbers are saved in map files. Add new ones at the end.
-export const TERRAIN = { grass: 0, marsh: 1, rock: 2, shore: 3, snow: 4 };
+export const TERRAIN = {
+    grass: 0,
+    marsh: 1,
+    /** Bare steep ground. Mines stand on `mountain`. */
+    rock: 2,
+    shore: 3,
+    snow: 4,
+    mountain: 5,
+    desert: 6,
+    wasteland: 7,
+    lava: 8,
+};
 
 export const RESOURCE = {
     none: 0,
@@ -12,6 +23,8 @@ export const RESOURCE = {
     fish: 3,
     iron: 4,
     coal: 5,
+    gold: 6,
+    granite: 7,
 };
 
 /**
@@ -30,6 +43,14 @@ export interface GameMap {
     resource: Uint8Array;
     /** How much of the resource is left. */
     amount: Uint8Array;
+    /** How much water a well can find here. */
+    groundWater: Uint8Array;
+    /** How many wild animals start here. */
+    animals: Uint8Array;
+    /** Nodes where a harbor may stand. */
+    harbors: number[];
+    /** The node where each player starts, in the order of the players. */
+    starts: number[];
 }
 
 /**
@@ -56,17 +77,23 @@ export function neighbour(
 }
 
 const MAGIC = 'WWMP';
-const VERSION = 1;
-const HEADER_BYTES = 10;
-const NODE_BYTES = 8;
+const VERSION = 2;
+const HEADER_BYTES = 14;
+const NODE_BYTES = 10;
+const PLACE_BYTES = 4;
+const MOST_STARTS = 4;
 
 /**
- * Header: `WWMP`, then version, width and height as 16-bit numbers. Then each
- * array in the order of `GameMap`. All 16-bit numbers are little-endian.
+ * Header: `WWMP`, then version, width, height, number of harbors and number of
+ * starts as 16-bit numbers. Then each array in the order of `GameMap`, with the
+ * places as 32-bit numbers. All numbers are little-endian.
  */
 export function encode(map: GameMap): Uint8Array<ArrayBuffer> {
     const nodes = map.size * map.size;
-    const bytes = new Uint8Array(HEADER_BYTES + nodes * NODE_BYTES);
+    const places = [...map.harbors, ...map.starts];
+    const bytes = new Uint8Array(
+        HEADER_BYTES + nodes * NODE_BYTES + places.length * PLACE_BYTES,
+    );
     const view = new DataView(bytes.buffer);
     let offset = HEADER_BYTES;
 
@@ -88,12 +115,21 @@ export function encode(map: GameMap): Uint8Array<ArrayBuffer> {
     view.setUint16(4, VERSION, true);
     view.setUint16(6, map.size, true);
     view.setUint16(8, map.size, true);
+    view.setUint16(10, map.harbors.length, true);
+    view.setUint16(12, map.starts.length, true);
     writeInt16s(map.height);
     writeBytes(map.terrain);
     writeInt16s(map.water);
     writeBytes(map.flow);
     writeBytes(map.resource);
     writeBytes(map.amount);
+    writeBytes(map.groundWater);
+    writeBytes(map.animals);
+
+    for (const node of places) {
+        view.setUint32(offset, node, true);
+        offset += PLACE_BYTES;
+    }
 
     return bytes;
 }
@@ -124,7 +160,10 @@ export function decode(bytes: Uint8Array): GameMap {
     }
 
     const nodes = size * size;
-    const expectedLength = HEADER_BYTES + nodes * NODE_BYTES;
+    const harbors = view.getUint16(10, true);
+    const starts = view.getUint16(12, true);
+    const expectedLength =
+        HEADER_BYTES + nodes * NODE_BYTES + (harbors + starts) * PLACE_BYTES;
 
     if (bytes.length !== expectedLength) {
         throw new Error(
@@ -149,6 +188,12 @@ export function decode(bytes: Uint8Array): GameMap {
 
         return values;
     };
+    const readPlaces = (count: number) =>
+        Array.from({ length: count }, () => {
+            offset += PLACE_BYTES;
+
+            return view.getUint32(offset - PLACE_BYTES, true);
+        });
 
     // Written in reading order: each line continues where the last one stopped.
     const map: GameMap = {
@@ -159,6 +204,10 @@ export function decode(bytes: Uint8Array): GameMap {
         flow: readBytes(),
         resource: readBytes(),
         amount: readBytes(),
+        groundWater: readBytes(),
+        animals: readBytes(),
+        harbors: readPlaces(harbors),
+        starts: readPlaces(starts),
     };
 
     checkRange('terrain', map.terrain, Object.keys(TERRAIN).length - 1);
@@ -183,6 +232,15 @@ export function decode(bytes: Uint8Array): GameMap {
         }
     });
 
+    checkPlaces('harbor', map.harbors, map);
+    checkPlaces('start', map.starts, map);
+
+    if (starts > MOST_STARTS) {
+        throw new Error(
+            `Map has ${starts} starts, but at most ${MOST_STARTS} fit`,
+        );
+    }
+
     return map;
 }
 
@@ -193,6 +251,26 @@ function checkRange(name: string, values: Uint8Array, highest: number): void {
         throw new Error(
             `Map ${name} ${values[node]} at node ${node} is out of range`,
         );
+    }
+}
+
+function checkPlaces(name: string, places: number[], map: GameMap): void {
+    const seen = new Set<number>();
+
+    for (const node of places) {
+        if (node >= map.height.length) {
+            throw new Error(`Map ${name} ${node} is off the map`);
+        }
+
+        if (map.water[node] > map.height[node]) {
+            throw new Error(`Map ${name} ${node} is in water`);
+        }
+
+        if (seen.has(node)) {
+            throw new Error(`Map ${name} ${node} is there twice`);
+        }
+
+        seen.add(node);
     }
 }
 

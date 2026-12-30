@@ -47,6 +47,8 @@ All four follow exactly the same rules. Only their buildings and settlers look d
 
 - The 3D river valley in the picture above, at `/world`, open without an account. You can pan, zoom
   and rotate the camera, and click to mark a spot. Add `?size=large` or `?size=huge` for a larger map.
+- Nine kinds of ground, shown on a sample map at `/world?map=grounds`: grass, marsh, rock, shore, snow,
+  mountain, desert, wasteland and lava.
 - The simulation engine behind it, which runs in a Web Worker and gives the same result every time
   for the same seed and commands.
 - Accounts from the Laravel React starter kit: registration, login, email verification, password
@@ -55,6 +57,10 @@ All four follow exactly the same rules. Only their buildings and settlers look d
 - One command that runs all checks, and continuous integration that runs it.
 - An [art direction](docs/art-direction.md) with an approved realistic look, and a moving 3D sample. Its
   buildings show an earlier plan and will be redrawn for the four peoples.
+
+![A sample map from above: snow, mountain, rock and lava at the back, desert, marsh and wasteland in front, a river and the sea](docs/images/game-grounds.jpg)
+
+_All nine kinds of ground on the sample map._
 
 The start page and dashboard are still the default starter pages.
 
@@ -65,7 +71,7 @@ A box is ticked when every task in that milestone is done. The single tasks are 
 
 - [x] **0.1.0 Foundation** (7 of 7): project, accounts, realtime, checks, name and art direction.
 - [x] **0.2.0 A world on screen** (8 of 8): the simulation engine, terrain, river and camera.
-- [ ] **0.3.0 Roads and carriers** (0 of 10): art direction, flags, roads, goods on the move and a first online test.
+- [ ] **0.3.0 Roads and carriers** (1 of 10): art direction, flags, roads, goods on the move and a first online test.
 - [ ] **0.4.0 A working economy** (0 of 17): buildings, production chains, tools, boats and the in-game windows.
 - [ ] **0.5.0 Borders and conflict** (0 of 10): military buildings, soldiers, attacks, catapults and winning.
 - [ ] **0.6.0 First polished slice** (0 of 11): the first Roman chapter, saved progress and the themed pages.

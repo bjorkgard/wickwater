@@ -36,4 +36,4 @@ export const REPLAY: {
  * The hash after `REPLAY.ticks`. Every browser must find the same number. It
  * changes only when a rule, the test valley or the map format is changed.
  */
-export const REPLAY_HASH = 1445634095;
+export const REPLAY_HASH = 515891781;

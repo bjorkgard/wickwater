@@ -12,7 +12,7 @@ import { Files, Look, sky } from './look.js';
 import { Picking } from './picking';
 import { createPlants } from './plants';
 import { Quality } from './quality';
-import { createTerrain, partsOf, simplifyFar } from './terrain';
+import { createTerrain, harborPosts, partsOf, simplifyFar } from './terrain';
 import { Water } from './water';
 
 /**
@@ -91,7 +91,8 @@ export async function createWorldView(
     const scene = new Scene();
     const ground = new Ground(map);
     const water = new Water(ground);
-    const stones = water.stoneMesh(files);
+    // Few and small, so they stay as they are at any distance.
+    const props = [water.stoneMesh(files), ...harborPosts(ground, files)];
     let renderer: WebGLRenderer;
     let sun;
     let terrain;
@@ -213,7 +214,7 @@ export async function createWorldView(
     const nowhere = new WebGLRenderTarget(1, 1);
     upload.overrideMaterial = plain;
 
-    for (const mesh of [...terrain, stones, ...plants.meshes]) {
+    for (const mesh of [...terrain, ...props, ...plants.meshes]) {
         mesh.frustumCulled = false;
         mesh.geometry.setDrawRange(0, 0);
         upload.add(mesh);
@@ -291,9 +292,13 @@ export async function createWorldView(
             }
 
             plants.dispose();
-            stones.geometry.dispose();
-            stones.material.dispose();
-            stones.dispose();
+
+            for (const mesh of props) {
+                mesh.geometry.dispose();
+                mesh.material.dispose();
+                mesh.dispose();
+            }
+
             water.dispose();
             sun.dispose();
             files.dispose();

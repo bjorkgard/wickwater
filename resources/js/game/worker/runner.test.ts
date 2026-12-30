@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { TERRAIN } from '../sim/map';
 import { REPLAY, REPLAY_HASH } from '../sim/replay';
 import { Runner } from './runner';
 import type { Reply } from './runner';
@@ -65,6 +66,15 @@ describe('start', () => {
 
         expect(sent('ready').map(({ map }) => map.size)).toEqual([REPLAY.size]);
         expect(sent('snapshot').map((snapshot) => snapshot.tick)).toEqual([0]);
+    });
+
+    it('opens the map it is asked for', () => {
+        start(true);
+        runner.receive({ type: 'start', seed: 1, size: 128, map: 'grounds' });
+
+        expect(
+            sent('ready').map(({ map }) => map.terrain.includes(TERRAIN.lava)),
+        ).toEqual([false, true]);
     });
 
     it('must come before anything else', () => {

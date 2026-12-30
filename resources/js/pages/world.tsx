@@ -16,6 +16,11 @@ const SIZES = [
     { name: 'huge', label: 'Huge', nodes: 256 },
 ] as const;
 
+/** A map to look at, with every kind of ground. */
+const GROUNDS = { name: 'grounds', label: 'Every ground', nodes: 128 } as const;
+
+type Choice = (typeof SIZES)[number] | typeof GROUNDS;
+
 const SPEEDS: { label: string; speed: Speed }[] = [
     { label: 'Pause', speed: 0 },
     { label: 'Normal speed', speed: 1 },
@@ -35,19 +40,23 @@ type PictureState =
 
 export default function World() {
     const query = usePage().url.split('?')[1];
-    const name = new URLSearchParams(query).get('size');
-    const size = SIZES.find((known) => known.name === name) ?? SIZES[0];
+    const asked = new URLSearchParams(query);
+    const world: Choice =
+        asked.get('map') === GROUNDS.name
+            ? GROUNDS
+            : (SIZES.find((known) => known.name === asked.get('size')) ??
+              SIZES[0]);
 
     return (
         <>
             <Head title="The valley" />
-            {/* Another size is another world, so nothing may carry over. */}
-            <Valley key={size.name} size={size} />
+            {/* Nothing may carry over to another world. */}
+            <Valley key={world.name} world={world} />
         </>
     );
 }
 
-function Valley({ size }: { size: (typeof SIZES)[number] }) {
+function Valley({ world }: { world: Choice }) {
     const frameRef = useRef<HTMLDivElement>(null);
     const simRef = useRef<Sim>(null);
     const clicks = useRef(0);
@@ -81,10 +90,15 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
             }
         });
         simRef.current = sim;
-        sim.send({ type: 'start', seed: SEED, size: size.nodes });
+        sim.send({
+            type: 'start',
+            seed: SEED,
+            size: world.nodes,
+            map: world.name === GROUNDS.name ? GROUNDS.name : undefined,
+        });
 
         return () => sim.stop();
-    }, [size]);
+    }, [world]);
 
     useEffect(() => {
         const frame = frameRef.current;
@@ -231,7 +245,7 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
                 </QuietButton>
                 <dl className="flex flex-wrap gap-x-6 gap-y-1 tabular-nums">
                     <Fact name="Map">
-                        {size.label}, {size.nodes} by {size.nodes}
+                        {world.label}, {world.nodes} by {world.nodes}
                     </Fact>
                     <Fact name="Tick">
                         <span data-testid="tick">{snapshot?.tick ?? 0}</span>

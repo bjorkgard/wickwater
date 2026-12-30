@@ -3,8 +3,8 @@ import type { Locator, Page } from '@playwright/test';
 
 export const opening = /^Opening the valley/;
 
-export async function openValley(page: Page): Promise<void> {
-    await page.goto('/world');
+export async function openValley(page: Page, url = '/world'): Promise<void> {
+    await page.goto(url);
     await expect(page.locator('canvas')).toBeVisible();
     await expect(page.getByText(opening)).toBeHidden({ timeout: 60_000 });
     await expect(page.getByRole('alert')).toBeHidden();

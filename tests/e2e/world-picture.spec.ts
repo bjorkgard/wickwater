@@ -24,6 +24,8 @@ declare global {
     }
 }
 
+const newGround = /sand_01|mud_cracked_dry_03|burned_ground_01/;
+
 // Draws without a graphics card, as in CI, so the window is small. With reduced
 // motion the camera stops at once, because every frame is slow.
 test.use({
@@ -69,6 +71,8 @@ test('the valley is drawn from our own files, and a click marks a node', async (
     await openValley(page);
     expect(scans).toContain('/scans/sparse_grass_diff_1k.jpg');
     expect(scans.some((scan) => scan.endsWith('.hdr'))).toBe(true);
+    // The valley has no sand, dry mud or lava, so it does not wait for them.
+    expect(scans.filter((scan) => newGround.test(scan))).toEqual([]);
     // A canvas that may be see-through costs the screen more in every frame.
     expect(
         await page
@@ -119,6 +123,35 @@ test('the valley is drawn from our own files, and a click marks a node', async (
         side: 60,
     });
     expect(changed).toBeGreaterThan(10);
+    expect(problems).toEqual([]);
+});
+
+test('the sample map draws its new ground from three more scans', async ({
+    page,
+}) => {
+    const problems: string[] = [];
+    const scans = new Set<string>();
+    page.on('pageerror', (error) => problems.push(error.message));
+    // A mistake in the land shader is reported here and leaves the land black.
+    page.on('console', (message) => {
+        if (message.type() === 'error') {
+            problems.push(message.text());
+        }
+    });
+    page.on('response', (response) => {
+        const { pathname } = new URL(response.url());
+
+        if (newGround.test(pathname) && response.ok()) {
+            scans.add(pathname);
+        }
+    });
+
+    await openValley(page, '/world?map=grounds');
+    expect([...scans].sort()).toEqual([
+        '/scans/burned_ground_01_diff_1k.jpg',
+        '/scans/mud_cracked_dry_03_diff_1k.jpg',
+        '/scans/sand_01_diff_1k.jpg',
+    ]);
     expect(problems).toEqual([]);
 });
 
@@ -272,11 +305,12 @@ for (const { screen, sharpness } of [
     });
 }
 
-test('leaving the valley frees all graphics memory', async ({ page }) => {
+test('leaving a map frees all graphics memory', async ({ page }) => {
     const server = await serveModules();
 
     try {
-        await openWorkbench(page, server, 128);
+        // The sample map has everything the valley has, and more.
+        await openWorkbench(page, server, 128, 'grounds');
         const { before, after, isContextLost } = await page.evaluate(
             async () => {
                 const bench = window.workbench;

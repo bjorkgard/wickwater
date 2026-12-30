@@ -7,6 +7,7 @@ import {
 } from '../sim/engine';
 import type { Command, Game, Refusal, Wind } from '../sim/engine';
 import type { GameMap, MapSize } from '../sim/map';
+import { sampleGrounds } from '../sim/sample-grounds';
 import { testValley } from '../sim/test-valley';
 
 const MS_PER_TICK = 1000 / TICKS_PER_SECOND;
@@ -18,7 +19,14 @@ const MS_BETWEEN_SNAPSHOTS = 50;
 export type Speed = 0 | 1 | 'top';
 
 export type Request =
-    | { type: 'start'; seed: number; size: MapSize; paused?: boolean }
+    | {
+          type: 'start';
+          seed: number;
+          size: MapSize;
+          /** Left out, it is the test valley. The grounds have one size only. */
+          map?: 'grounds';
+          paused?: boolean;
+      }
     /** Without a tick, the command gets the next one. That is how clicks arrive. */
     | { type: 'command'; command: Omit<Command, 'tick'> & { tick?: number } }
     | { type: 'speed'; speed: Speed }
@@ -58,7 +66,12 @@ export class Runner {
 
     receive(request: Request): void {
         if (request.type === 'start') {
-            this.game = createGame(request.seed, testValley(request.size));
+            this.game = createGame(
+                request.seed,
+                request.map === 'grounds'
+                    ? sampleGrounds()
+                    : testValley(request.size),
+            );
             this.lastSnapshotTick = -1;
             this.setSpeed(request.paused ? 0 : 1);
             this.post({ type: 'ready', map: this.game.map });

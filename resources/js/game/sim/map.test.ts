@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { decode, encode, MAP_SIZES, neighbour, sameMap } from './map';
+import { sampleGrounds } from './sample-grounds';
 import { testValley } from './test-valley';
 
 // Byte offsets in a saved 128 map, counted by hand from the documented format.
 const NODES = 128 * 128;
-const TERRAIN = 10 + NODES * 2;
+const TERRAIN = 14 + NODES * 2;
 const FLOW = TERRAIN + NODES * 3;
 const RESOURCE = FLOW + NODES;
 
@@ -15,7 +16,11 @@ const FIELDS = [
     'flow',
     'resource',
     'amount',
+    'groundWater',
+    'animals',
 ] as const;
+
+const PLACES = ['harbors', 'starts'] as const;
 
 const valley = testValley(128);
 const dryNode = valley.water.findIndex(
@@ -78,6 +83,28 @@ describe('saved maps', () => {
         }
     });
 
+    it('keep every value and list of the sample map', () => {
+        const map = sampleGrounds();
+        const copy = decode(encode(map));
+
+        // Compared one by one, so this does not lean on what `sameMap` reads.
+        for (const field of FIELDS) {
+            expect([...copy[field]]).toEqual([...map[field]]);
+        }
+
+        expect(copy.harbors).toEqual(map.harbors);
+        expect(copy.starts).toEqual(map.starts);
+        expect(copy.harbors.length).toBeGreaterThan(0);
+        expect(copy.starts.length).toBeGreaterThan(0);
+    });
+
+    it('keep places in the order they have', () => {
+        const map = structuredClone(valley);
+        map.starts = [dryNode + 2, dryNode, dryNode + 1];
+
+        expect(decode(encode(map)).starts).toEqual(map.starts);
+    });
+
     it('can be read from the middle of a larger buffer', () => {
         const bytes = encode(valley);
         const larger = new Uint8Array(bytes.length + 3);
@@ -90,10 +117,16 @@ describe('saved maps', () => {
         const map = structuredClone(valley);
         map.height[0] = -2;
         map.height[1] = 0x0102;
+        map.harbors = [0x0304];
+        map.starts = [5, 6];
+        const bytes = encode(map);
 
-        // WWMP, version 1, 128 by 128, then the two heights.
-        expect([...encode(map).subarray(0, 14)]).toEqual([
-            87, 87, 77, 80, 1, 0, 128, 0, 128, 0, 254, 255, 2, 1,
+        // WWMP, version 2, 128 by 128, 1 harbor and 2 starts, then two heights.
+        expect([...bytes.subarray(0, 18)]).toEqual([
+            87, 87, 77, 80, 2, 0, 128, 0, 128, 0, 1, 0, 2, 0, 254, 255, 2, 1,
+        ]);
+        expect([...bytes.subarray(-12)]).toEqual([
+            4, 3, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0,
         ]);
     });
 
@@ -102,6 +135,15 @@ describe('saved maps', () => {
         other[field][NODES - 1] ^= 1;
 
         expect(sameMap(other, valley)).toBe(false);
+    });
+
+    it.each(PLACES)('differ when the %s differ', (places) => {
+        const [one, other] = [structuredClone(valley), structuredClone(valley)];
+        one[places] = [dryNode];
+        other[places] = [dryNode + 1];
+
+        expect(sameMap(one, valley)).toBe(false);
+        expect(sameMap(one, other)).toBe(false);
     });
 });
 
@@ -117,24 +159,25 @@ describe('damaged maps', () => {
         const bytes = encode(valley);
 
         expect(() => decode(new Uint8Array())).toThrow('length');
-        expect(() => decode(bytes.subarray(0, 9))).toThrow('length');
+        expect(() => decode(bytes.subarray(0, 13))).toThrow('length');
         expect(() => decode(bytes.subarray(0, -1))).toThrow('length');
         expect(() => decode(new Uint8Array([...bytes, 0]))).toThrow('length');
     });
 
     it('are refused when the header is wrong', () => {
         expect(damaged(0, 0)).toThrow('not a Wickwater map');
-        expect(damaged(4, 2)).toThrow('version 2');
+        expect(damaged(4, 1)).toThrow('Map version 1 is not supported');
+        expect(damaged(4, 3)).toThrow('version 3');
         expect(damaged(6, 129)).toThrow('size 129x128');
         expect(damaged(8, 192)).toThrow('size 128x192');
     });
 
     it('are refused when a value is out of range', () => {
-        expect(damaged(TERRAIN + 7, 5)).toThrow('terrain 5 at node 7');
+        expect(damaged(TERRAIN + 7, 9)).toThrow('terrain 9 at node 7');
         expect(damaged(FLOW + wetCorner, 7)).toThrow(
             `flow 7 at node ${wetCorner}`,
         );
-        expect(damaged(RESOURCE + 7, 6)).toThrow('resource 6 at node 7');
+        expect(damaged(RESOURCE + 7, 8)).toThrow('resource 8 at node 7');
     });
 
     it('are refused when water flows on dry land or off the map', () => {
@@ -144,5 +187,54 @@ describe('damaged maps', () => {
         expect(damaged(FLOW + wetCorner, 1)).toThrow(
             `flow 1 at node ${wetCorner} leaves the map`,
         );
+    });
+
+    it.each(PLACES)(
+        'are refused when one of the %s is not on land',
+        (places) => {
+            const name = { harbors: 'harbor', starts: 'start' }[places];
+            const withPlace = (node: number) => {
+                const map = structuredClone(valley);
+                map[places] = [dryNode, node];
+
+                return () => decode(encode(map));
+            };
+
+            expect(withPlace(dryNode + 1)).not.toThrow();
+            expect(withPlace(NODES)).toThrow(`${name} ${NODES} is off the map`);
+            expect(withPlace(-1)).toThrow('is off the map');
+            expect(withPlace(wetCorner)).toThrow(
+                `${name} ${wetCorner} is in water`,
+            );
+        },
+    );
+
+    it.each(PLACES)(
+        'are refused when one of the %s is there twice',
+        (places) => {
+            const name = { harbors: 'harbor', starts: 'start' }[places];
+            const map = structuredClone(valley);
+            map[places] = [dryNode, dryNode + 1, dryNode];
+
+            expect(() => decode(encode(map))).toThrow(
+                `${name} ${dryNode} is there twice`,
+            );
+        },
+    );
+
+    it('may start a player on a harbor place', () => {
+        const map = structuredClone(valley);
+        map.harbors = map.starts = [dryNode];
+
+        expect(() => decode(encode(map))).not.toThrow();
+    });
+
+    it('are refused with more than 4 starts', () => {
+        const map = structuredClone(valley);
+        map.starts = [0, 1, 2, 3].map((step) => dryNode + step);
+        expect(() => decode(encode(map))).not.toThrow();
+
+        map.starts.push(dryNode + 4);
+        expect(() => decode(encode(map))).toThrow('5 starts');
     });
 });

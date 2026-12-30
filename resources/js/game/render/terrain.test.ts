@@ -1,18 +1,34 @@
-import { Box3, BufferAttribute, BufferGeometry, Mesh, Vector3 } from 'three';
-import type { MeshStandardMaterial } from 'three';
+import {
+    Box3,
+    BufferAttribute,
+    BufferGeometry,
+    Matrix4,
+    Mesh,
+    MeshStandardMaterial,
+    Vector3,
+} from 'three';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { MAP_SIZES } from '../sim/map';
+import { MAP_SIZES, TERRAIN } from '../sim/map';
+import { sampleGrounds } from '../sim/sample-grounds';
 import { testValley } from '../sim/test-valley';
 import { Ground } from './ground';
+import type { Files } from './look.js';
 import {
     buildSurroundings,
     farIndex,
+    harborPosts,
     kindsOf,
     landSquare,
     simplifyFar,
     squaresOf,
 } from './terrain';
 import { Water } from './water';
+
+// Node cannot load pictures, and no test here looks at one.
+vi.mock('./look.js', () => ({
+    color: () => null,
+    surface: () => new MeshStandardMaterial(),
+}));
 
 const rest = () => Promise.resolve();
 
@@ -203,5 +219,103 @@ describe('the land around the map', () => {
         expect(
             joined.filter(([place, value]) => inside.get(place) !== value),
         ).toEqual([]);
+    });
+});
+
+describe('new kinds of ground', () => {
+    /** The four numbers of `aRare` at every node, if there are any. */
+    async function rareAt(ground: Ground): Promise<Map<number, number[]>> {
+        const kinds = await kindsOf(ground.map, rest);
+        const found = new Map<number, number[]>();
+
+        for (const [column, row] of squaresOf(ground.map.size)) {
+            const { position, aRare } = landSquare(
+                ground,
+                kinds,
+                column,
+                row,
+            ).attributes;
+
+            for (let i = 0; aRare && i < position.count; i++) {
+                const [x, z] = [position.getX(i), position.getZ(i)];
+                const node = ground.nearestNode(x, z);
+                const at = ground.position(node);
+
+                if (Math.hypot(at.x - x, at.z - z) < 0.01) {
+                    found.set(node, [
+                        aRare.getX(i),
+                        aRare.getY(i),
+                        aRare.getZ(i),
+                        aRare.getW(i),
+                    ]);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    it('show where the map has them, and nowhere else', async () => {
+        const ground = new Ground(sampleGrounds());
+        const { terrain } = ground.map;
+        const order = [
+            TERRAIN.mountain,
+            TERRAIN.desert,
+            TERRAIN.wasteland,
+            TERRAIN.lava,
+        ];
+        const strongest = new Map<number, number>();
+        const rare = await rareAt(ground);
+        expect(rare.size).toBe(terrain.length);
+
+        for (const [node, shares] of rare) {
+            const most = Math.max(...shares);
+
+            // Only at the border of two kinds may another one show more.
+            if (most > 0.8) {
+                expect(terrain[node]).toBe(order[shares.indexOf(most)]);
+                strongest.set(
+                    terrain[node],
+                    Math.max(strongest.get(terrain[node]) ?? 0, most),
+                );
+            } else if (terrain[node] === TERRAIN.grass) {
+                expect(most).toBeLessThan(0.7);
+            }
+        }
+
+        expect(new Set(strongest.keys())).toEqual(new Set(order));
+        expect([...strongest.values()].every((most) => most > 0.99)).toBe(true);
+    });
+
+    it('cost a map without them nothing', async () => {
+        const valley = await rareAt(new Ground(testValley(128)));
+
+        expect(valley.size).toBe(0);
+    });
+});
+
+describe('harbor posts', () => {
+    it('stand on the land at every harbor place', () => {
+        const ground = new Ground(sampleGrounds());
+        const [posts] = harborPosts(ground, {} as Files);
+        const at = new Matrix4();
+        const places = ground.map.harbors.map((_, i) => {
+            posts.getMatrixAt(i, at);
+
+            return new Vector3().setFromMatrixPosition(at);
+        });
+
+        expect(posts.count).toBe(ground.map.harbors.length);
+        places.forEach(({ x, y, z }, i) => {
+            const spot = ground.position(ground.map.harbors[i]);
+            expect(Math.hypot(x - spot.x, z - spot.z)).toBeLessThan(0.01);
+            expect(y).toBeCloseTo(spot.y);
+        });
+    });
+
+    it('are left out where no harbor may stand', () => {
+        const ground = new Ground(testValley(128));
+
+        expect(harborPosts(ground, {} as Files)).toEqual([]);
     });
 });

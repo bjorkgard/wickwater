@@ -95,87 +95,92 @@ export async function openWorkbench(
     page: Page,
     server: ViteDevServer,
     size: 128 | 192 | 256,
+    map?: 'grounds',
 ): Promise<void> {
     await openCanvas(page, server);
-    await page.evaluate(async (nodes) => {
-        const from = '/resources/js/game';
-        const { MapCamera } = (await import(
-            `${from}/render/camera.ts`
-        )) as Camera;
-        const { Look } = (await import(`${from}/render/look.js`)) as Look;
-        const { Water } = (await import(
-            `${from}/render/water.ts`
-        )) as WaterModule;
-        const { createWorldView } = (await import(
-            `${from}/render/world-view.ts`
-        )) as View;
-        const { openSim } = (await import(
-            `${from}/worker/client.ts`
-        )) as Client;
-        const bench = {
-            fly: null,
-            picked: [] as number[],
-        } as unknown as Workbench;
-        window.workbench = bench;
+    await page.evaluate(
+        async ({ size, map }) => {
+            const from = '/resources/js/game';
+            const { MapCamera } = (await import(
+                `${from}/render/camera.ts`
+            )) as Camera;
+            const { Look } = (await import(`${from}/render/look.js`)) as Look;
+            const { Water } = (await import(
+                `${from}/render/water.ts`
+            )) as WaterModule;
+            const { createWorldView } = (await import(
+                `${from}/render/world-view.ts`
+            )) as View;
+            const { openSim } = (await import(
+                `${from}/worker/client.ts`
+            )) as Client;
+            const bench = {
+                fly: null,
+                picked: [] as number[],
+            } as unknown as Workbench;
+            window.workbench = bench;
 
-        const cameras = MapCamera.prototype as {
-            update: (this: MapCamera) => void;
-        };
-        const update = cameras.update;
-        cameras.update = function () {
-            bench.camera = this;
-            bench.fly?.(this, performance.now());
-            update.call(this);
-        };
-        const waters = Water.prototype as {
-            stoneMesh: (
-                this: WaterOf,
-                ...files: Parameters<WaterOf['stoneMesh']>
-            ) => ReturnType<WaterOf['stoneMesh']>;
-        };
-        const stoneMesh = waters.stoneMesh;
-        waters.stoneMesh = function (...files) {
-            bench.water = this;
+            const cameras = MapCamera.prototype as {
+                update: (this: MapCamera) => void;
+            };
+            const update = cameras.update;
+            cameras.update = function () {
+                bench.camera = this;
+                bench.fly?.(this, performance.now());
+                update.call(this);
+            };
+            const waters = Water.prototype as {
+                stoneMesh: (
+                    this: WaterOf,
+                    ...files: Parameters<WaterOf['stoneMesh']>
+                ) => ReturnType<WaterOf['stoneMesh']>;
+            };
+            const stoneMesh = waters.stoneMesh;
+            waters.stoneMesh = function (...files) {
+                bench.water = this;
 
-            return stoneMesh.apply(this, files);
-        };
-        const looks = Look.prototype as unknown as {
-            renderer: { info: { memory: Workbench['memory'] } };
-            scene: Scene;
-            render: (this: typeof looks) => void;
-        };
-        const render = looks.render;
-        looks.render = function () {
-            bench.memory = this.renderer.info.memory;
-            bench.scene = this.scene;
+                return stoneMesh.apply(this, files);
+            };
+            const looks = Look.prototype as unknown as {
+                renderer: { info: { memory: Workbench['memory'] } };
+                scene: Scene;
+                render: (this: typeof looks) => void;
+            };
+            const render = looks.render;
+            looks.render = function () {
+                bench.memory = this.renderer.info.memory;
+                bench.scene = this.scene;
 
-            if (!bench.drawsNothing) {
-                render.call(this);
-            }
-        };
-
-        await new Promise<void>((resolve, reject) => {
-            const sim = openSim((reply) => {
-                if (reply.type === 'ready') {
-                    createWorldView(
-                        document.querySelector('canvas')!,
-                        reply.map,
-                        {
-                            calm: matchMedia('(prefers-reduced-motion: reduce)')
-                                .matches,
-                            onProgress: () => {},
-                            onLost: () => {},
-                            onPick: (node) => bench.picked.push(node),
-                        },
-                    ).then((view) => {
-                        bench.view = view;
-                        resolve();
-                    }, reject);
-                } else if (reply.type === 'snapshot') {
-                    bench.view?.setWind(reply.wind);
+                if (!bench.drawsNothing) {
+                    render.call(this);
                 }
+            };
+
+            await new Promise<void>((resolve, reject) => {
+                const sim = openSim((reply) => {
+                    if (reply.type === 'ready') {
+                        createWorldView(
+                            document.querySelector('canvas')!,
+                            reply.map,
+                            {
+                                calm: matchMedia(
+                                    '(prefers-reduced-motion: reduce)',
+                                ).matches,
+                                onProgress: () => {},
+                                onLost: () => {},
+                                onPick: (node) => bench.picked.push(node),
+                            },
+                        ).then((view) => {
+                            bench.view = view;
+                            resolve();
+                        }, reject);
+                    } else if (reply.type === 'snapshot') {
+                        bench.view?.setWind(reply.wind);
+                    }
+                });
+                sim.send({ type: 'start', seed: 1, size, map });
             });
-            sim.send({ type: 'start', seed: 1, size: nodes });
-        });
-    }, size);
+        },
+        { size, map },
+    );
 }

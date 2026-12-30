@@ -45,6 +45,9 @@ const REORDER = 8;
 /** Meters from the eye where tufts have shrunk to nothing. */
 const TUFT_REACH = 110;
 
+/** Meters around a harbor place without reeds and grass, so its post shows. */
+const HARBOR_ROOM = 7;
+
 /** Meters that plants go into the ground, so none floats on a slope. */
 const SUNK = 0.1;
 
@@ -124,6 +127,9 @@ export function plantsIn(
         tuft: [],
     };
     const rounds: Plant[][] = [];
+    const posts = ground.map.harbors.map((node) => ground.position(node));
+    const hidesPost = ({ x, z }: { x: number; z: number }) =>
+        posts.some((post) => Math.hypot(post.x - x, post.z - z) < HARBOR_ROOM);
 
     for (let i = 0; i < SQUARE * SQUARE; i++) {
         const node =
@@ -211,7 +217,7 @@ export function plantsIn(
             const spot = near(SPACING);
             const size = around(isReedy ? 0.35 : 0.45);
 
-            if (isDry(spot)) {
+            if (isDry(spot) && !hidesPost(spot)) {
                 (rounds[round] ??= []).push(
                     plant(
                         spot,
