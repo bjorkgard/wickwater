@@ -1,0 +1,305 @@
+import {
+    MeshBasicMaterial,
+    Scene,
+    WebGLRenderer,
+    WebGLRenderTarget,
+} from 'three';
+import type { Wind } from '../sim/engine';
+import type { GameMap } from '../sim/map';
+import { MapCamera } from './camera';
+import { Ground } from './ground';
+import { Files, Look, sky } from './look.js';
+import { Picking } from './picking';
+import { createPlants } from './plants';
+import { Quality } from './quality';
+import { createTerrain, partsOf, simplifyFar } from './terrain';
+import { Water } from './water';
+
+/**
+ * Shadows reach further when the eye is further away, in steps of this many
+ * meters. A smooth change would make their edges crawl.
+ */
+const SHADOW_STEP = 40;
+
+/** Milliseconds after opening in which slow frames do not lower quality. */
+const SETTLE = 4000;
+
+/** Milliseconds of building before the page gets a turn. */
+const WORK_SLICE = 8;
+
+export interface WorldViewOptions {
+    /** The visitor asked for reduced motion. */
+    calm: boolean;
+    onProgress: (done: number, total: number) => void;
+    /**
+     * The graphics context is gone. Nothing is drawn after this. It may run
+     * before the view is there.
+     */
+    onLost: () => void;
+    /** The visitor clicked or tapped a node. */
+    onPick: (node: number) => void;
+}
+
+export interface WorldView {
+    setWind: (wind: Wind) => void;
+    /** The node to keep marked, or -1. */
+    setMark: (node: number) => void;
+    /** Kept up to date while the view runs. */
+    stats: {
+        fps: number;
+        /** How many times quality was lowered. */
+        step: number;
+        frames: number;
+        drawCalls: number;
+        triangles: number;
+    };
+    dispose: () => void;
+}
+
+/**
+ * Draws the map on the canvas. If a scan is missing it rejects with an error
+ * whose message is the file name, and the canvas is still unused, so the same
+ * call can be made again. `dispose` gives the graphics context back, which uses
+ * the canvas up: the next view needs a new one.
+ */
+export async function createWorldView(
+    canvas: HTMLCanvasElement,
+    map: GameMap,
+    { calm, onProgress, onLost, onPick }: WorldViewOptions,
+): Promise<WorldView> {
+    let done = 0;
+    let hasFailed = false;
+    const onPart = () => {
+        if (!hasFailed) {
+            // All plants together count as one part.
+            onProgress(++done, files.all.length + partsOf(map.size) + 1);
+        }
+    };
+    const files = new Files(onPart);
+    let sliceEnd = 0;
+    const rest = async () => {
+        if (hasFailed) {
+            throw new Error('Loading was given up');
+        }
+
+        if (performance.now() > sliceEnd) {
+            await new Promise((resolve) => setTimeout(resolve));
+            sliceEnd = performance.now() + WORK_SLICE;
+        }
+    };
+
+    const scene = new Scene();
+    const ground = new Ground(map);
+    const water = new Water(ground);
+    const stones = water.stoneMesh(files);
+    let renderer: WebGLRenderer;
+    let sun;
+    let terrain;
+    let plants;
+
+    try {
+        [sun, terrain, plants] = await Promise.all([
+            sky(files, scene, 'kloofendal_48d_partly_cloudy_puresky', {
+                to: 1.15,
+                sunPower: 4.2,
+                light: 1,
+                back: 0.85,
+                map: 4096,
+            }),
+            createTerrain(ground, files, rest, onPart, water),
+            createPlants(ground, water, files, calm, rest).then((built) => {
+                onPart();
+
+                return built;
+            }),
+            files.ready(),
+        ]);
+        renderer = new WebGLRenderer({
+            canvas,
+            // Not see-through, or the screen has to mix it with the page behind
+            // it in every frame. three.js cannot ask for that itself.
+            context: canvas.getContext('webgl2', {
+                alpha: false,
+                antialias: false,
+                powerPreference: 'high-performance',
+            })!,
+        });
+    } catch (error) {
+        hasFailed = true;
+        files.dispose();
+
+        throw error;
+    }
+
+    let isLost = false;
+    const lose = () => {
+        isLost = true;
+        renderer.setAnimationLoop(null);
+        onLost();
+    };
+    canvas.addEventListener('webglcontextlost', lose);
+
+    // At full sharpness a huge map is too slow on a wide screen.
+    const full = Math.min(devicePixelRatio, 1.5);
+    const sharpness = 0.8 * full;
+    renderer.setPixelRatio(sharpness);
+    renderer.info.autoReset = false;
+
+    const view = new MapCamera(ground, calm, canvas);
+    const camera = view.eye;
+    const picking = new Picking({
+        canvas,
+        eye: camera,
+        ground,
+        terrain,
+        onPick,
+    });
+    scene.add(...picking.markers);
+    let shadowReach = 0;
+    const move = () => {
+        view.update();
+        const reach =
+            Math.ceil(camera.position.distanceTo(view.target) / SHADOW_STEP) *
+            SHADOW_STEP *
+            1.2;
+
+        if (reach !== shadowReach) {
+            shadowReach = reach;
+            sun.spread(reach);
+        }
+
+        sun.follow(view.target);
+    };
+    move();
+
+    const frame = canvas.parentElement ?? canvas;
+    const resize = () => {
+        const { width, height } = frame.getBoundingClientRect();
+        // The camera pass works at half size, so it needs two pixels.
+        renderer.setSize(Math.max(2, width), Math.max(2, height), false);
+        camera.aspect = Math.max(2, width) / Math.max(2, height);
+        camera.updateProjectionMatrix();
+    };
+    resize();
+
+    const look = new Look(renderer, scene, camera, {
+        lamp: sun,
+        fog: 0.0006,
+        fogTop: 90,
+        fogColor: '#ffffff',
+        exposure: 1.3,
+        contrast: 1.12,
+        aoSize: 1.3,
+        bloom: 0.13,
+        saturation: 1.02,
+        shaft: 0.7,
+        vignette: 0.24,
+        grain: 0.025,
+        steps: 12,
+        fill: 0.7,
+    });
+    renderer.shadowMap.autoUpdate = false;
+
+    // Upload one scan at a time, so the first frame does not hold up the page.
+    for (const scan of files.scans) {
+        renderer.initTexture(scan);
+        await rest();
+    }
+
+    // Upload the meshes too, or each holds up the frame in which it is first seen.
+    // They go through a scene of their own that draws nothing, out of sight.
+    const upload = new Scene();
+    const plain = new MeshBasicMaterial();
+    const nowhere = new WebGLRenderTarget(1, 1);
+    upload.overrideMaterial = plain;
+
+    for (const mesh of [...terrain, stones, ...plants.meshes]) {
+        mesh.frustumCulled = false;
+        mesh.geometry.setDrawRange(0, 0);
+        upload.add(mesh);
+        renderer.setRenderTarget(nowhere);
+        renderer.render(upload, camera);
+        mesh.geometry.setDrawRange(0, Infinity);
+        mesh.frustumCulled = true;
+        scene.add(mesh);
+        await rest();
+    }
+
+    renderer.setRenderTarget(null);
+    nowhere.dispose();
+    plain.dispose();
+
+    const quality = new Quality(
+        [
+            () => renderer.setPixelRatio(Math.min(1, sharpness)),
+            () => (look.o.steps = 6),
+            () => plants.thin(),
+            () => renderer.setPixelRatio(0.8 * Math.min(1, full)),
+        ],
+        performance.now() + SETTLE,
+    );
+    const restartCount = () => quality.restart();
+    document.addEventListener('visibilitychange', restartCount);
+    const stats = { fps: 0, step: 0, frames: 0, drawCalls: 0, triangles: 0 };
+    renderer.setAnimationLoop((now) => {
+        renderer.shadowMap.needsUpdate = stats.frames % 3 === 0;
+        renderer.info.reset();
+
+        if (!calm) {
+            water.time.value = now / 1000;
+        }
+
+        move();
+        simplifyFar(terrain, camera.position);
+        plants.update(camera.position, now);
+        picking.update();
+        look.render();
+        stats.frames++;
+        stats.drawCalls = renderer.info.render.calls;
+        stats.triangles = renderer.info.render.triangles;
+
+        if (document.visibilityState === 'visible') {
+            quality.frame(now);
+            stats.fps = quality.fps;
+            stats.step = quality.step;
+        }
+    });
+
+    const resizes = new ResizeObserver(resize);
+    resizes.observe(frame);
+
+    // Lost while loading, so the loop must not start.
+    if (isLost) {
+        renderer.setAnimationLoop(null);
+    }
+
+    return {
+        setWind: (wind) => plants.setWind(wind),
+        setMark: (node) => picking.setMark(node),
+        stats,
+        dispose: () => {
+            canvas.removeEventListener('webglcontextlost', lose);
+            document.removeEventListener('visibilitychange', restartCount);
+            resizes.disconnect();
+            renderer.setAnimationLoop(null);
+            view.dispose();
+            picking.dispose();
+
+            for (const mesh of terrain) {
+                mesh.geometry.dispose();
+                mesh.material.dispose();
+            }
+
+            plants.dispose();
+            stones.geometry.dispose();
+            stones.material.dispose();
+            stones.dispose();
+            water.dispose();
+            sun.dispose();
+            files.dispose();
+            look.dispose();
+            renderer.dispose();
+            renderer.forceContextLoss();
+        },
+    };
+}

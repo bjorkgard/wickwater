@@ -3,7 +3,7 @@
 Wickwater is an original settlement-building game for the browser. Players guide a tribe down a great
 river, build roads, keep goods moving, and relight the old beacons that hold back the dark.
 
-Current version: **0.0.0** (0.1.0 in progress)
+Current version: **0.2.0**
 
 ## How to use this file
 
@@ -73,21 +73,21 @@ Current version: **0.0.0** (0.1.0 in progress)
 
 ## 0.2.0 A world on screen
 
-- [ ] **0.2.1** Create the simulation engine: fixed ticks, seeded random numbers, command queue and state hash.
+- [x] **0.2.1** Create the simulation engine: fixed ticks, seeded random numbers, command queue and state hash.
       Done when: two runs with the same seed and commands give the same hash after 10,000 ticks.
-- [ ] **0.2.2** Add the map model: node grid, height, terrain type, water and resources.
+- [x] **0.2.2** Add the map model: node grid, height, terrain type, water and resources.
       Done when: a map can be saved, loaded and compared as identical.
-- [ ] **0.2.3** Run the engine in a Web Worker and pass its state to the page.
+- [x] **0.2.3** Run the engine in a Web Worker and pass its state to the page.
       Done when: the page stays responsive while the engine runs at top speed.
-- [ ] **0.2.4** Render terrain in three.js with scanned ground, slopes and shorelines, and serve the scans from our own site.
+- [x] **0.2.4** Render terrain in three.js with scanned ground, slopes and shorelines, and serve the scans from our own site.
       Done when: a hand-made test map matches the approved art direction.
-- [ ] **0.2.5** Render the river with visible flow direction.
+- [x] **0.2.5** Render the river with visible flow direction.
       Done when: upstream and downstream can be told apart at a glance.
-- [ ] **0.2.6** Add the camera: pan, zoom, rotate, edge limits and touch support.
+- [x] **0.2.6** Add the camera: pan, zoom, rotate, edge limits and touch support.
       Done when: it works with mouse, trackpad and touch.
-- [ ] **0.2.7** Add node picking with a hover marker.
+- [x] **0.2.7** Add node picking with a hover marker.
       Done when: the correct node is picked on steep slopes and at every zoom level.
-- [ ] **0.2.8** Draw realistic trees, rocks and reeds with instancing, map squares and simpler far shapes.
+- [x] **0.2.8** Draw realistic trees, rocks and reeds with instancing, map squares and simpler far shapes.
       Done when: a huge map holds 60 frames per second on your computer.
 
 ## 0.3.0 Roads and carriers

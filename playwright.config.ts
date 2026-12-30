@@ -7,7 +7,19 @@ export default defineConfig({
     forbidOnly: Boolean(process.env.CI),
     reporter: 'list',
     use: { baseURL: url, trace: 'retain-on-failure' },
-    projects: [{ name: 'chromium', use: devices['Desktop Chrome'] }],
+    projects: [
+        { name: 'chromium', use: devices['Desktop Chrome'] },
+        {
+            name: 'visible',
+            testMatch: '**/*.perf.ts',
+            use: {
+                ...devices['Desktop Chrome'],
+                // A window that fills the screen keeps the screen's own.
+                deviceScaleFactor: undefined,
+                headless: false,
+            },
+        },
+    ],
     webServer: {
         // Without --no-reload, artisan serve drops these settings and uses the real database from .env.
         command: [
