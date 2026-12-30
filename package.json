@@ -11,7 +11,8 @@
         "lint": "eslint resources/js --max-warnings=0",
         "types:check": "tsc --noEmit",
         "test": "vp test run",
-        "test:e2e": "playwright test"
+        "test:e2e": "playwright test --project=chromium",
+        "test:perf": "playwright test --project=visible"
     },
     "dependencies": {
         "@inertiajs/react": "^3.0.0",

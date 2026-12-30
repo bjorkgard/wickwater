@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { GameMap } from '@/game/sim/map';
+import type { WorldView } from '@/game/render/world-view';
 import { openSim } from '@/game/worker/client';
 import type { Sim } from '@/game/worker/client';
 import type { Snapshot, Speed } from '@/game/worker/runner';
@@ -24,31 +25,6 @@ const SPEEDS: { label: string; speed: Speed }[] = [
 const SEED = 1;
 /** Until players exist, the visitor is the first one. */
 const PLAYER = 0;
-
-interface PictureOptions {
-    /** The visitor asked for reduced motion. */
-    calm: boolean;
-    onProgress: (done: number, total: number) => void;
-    onLost: () => void;
-    onPick: (node: number) => void;
-}
-
-interface Picture {
-    setWind: (wind: Snapshot['wind']) => void;
-    setMarks: (marks: Snapshot['marks']) => void;
-    dispose: () => void;
-}
-
-/**
- * The place for the picture. Task 0.2.4 makes this load `createWorldView` from
- * '@/game/render/world-view' with a dynamic import. Until then the canvas stays
- * empty. It rejects with the file name when a photo is missing.
- */
-const openPicture: (
-    canvas: HTMLCanvasElement,
-    map: GameMap,
-    options: PictureOptions,
-) => Promise<Picture | null> = () => Promise.resolve(null);
 
 type PictureState =
     | { is: 'opening'; progress?: string }
@@ -72,7 +48,7 @@ export default function World() {
 }
 
 function Valley({ size }: { size: (typeof SIZES)[number] }) {
-    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const frameRef = useRef<HTMLDivElement>(null);
     const simRef = useRef<Sim>(null);
     const clicks = useRef(0);
     const [map, setMap] = useState<GameMap | null>(null);
@@ -80,7 +56,7 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
     const [speed, setSpeed] = useState<Speed>(1);
     const [fingerprint, setFingerprint] = useState('');
     const [hasFailed, setHasFailed] = useState(false);
-    const [picture, setPicture] = useState<Picture | null>(null);
+    const [picture, setPicture] = useState<WorldView | null>(null);
     const [pictureState, setPictureState] = useState<PictureState>({
         is: 'opening',
     });
@@ -111,14 +87,19 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
     }, [size]);
 
     useEffect(() => {
-        const canvas = canvasRef.current;
+        const frame = frameRef.current;
 
-        if (!map || !canvas || hasFailed) {
+        if (!map || !frame || hasFailed) {
             return;
         }
 
+        // A canvas serves one picture only, so each one gets its own.
+        const canvas = document.createElement('canvas');
+        canvas.className = 'absolute inset-0 size-full';
+        frame.prepend(canvas);
+
         let isGone = false;
-        let opened: Picture | null = null;
+        let opened: WorldView | null = null;
 
         const open = async () => {
             if (!canDraw()) {
@@ -128,7 +109,10 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
             }
 
             try {
-                opened = await openPicture(canvas, map, {
+                // three.js is large, and only this page needs it.
+                const { createWorldView } =
+                    await import('@/game/render/world-view');
+                opened = await createWorldView(canvas, map, {
                     calm: matchMedia('(prefers-reduced-motion: reduce)')
                         .matches,
                     onProgress: (done, total) => {
@@ -157,7 +141,7 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
                 });
 
                 if (isGone) {
-                    opened?.dispose();
+                    opened.dispose();
                 } else {
                     setPicture(opened);
                     setPictureState({ is: 'open' });
@@ -177,6 +161,7 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
         return () => {
             isGone = true;
             opened?.dispose();
+            canvas.remove();
             setPicture(null);
         };
     }, [map, attempt, hasFailed]);
@@ -203,13 +188,7 @@ function Valley({ size }: { size: (typeof SIZES)[number] }) {
     return (
         <main className="flex h-dvh flex-col bg-deepwater text-[18px] text-tallow">
             <h1 className="sr-only">The valley</h1>
-            <div className="relative min-h-0 flex-1">
-                {/* A canvas that lost its picture cannot be used again. */}
-                <canvas
-                    key={attempt}
-                    ref={canvasRef}
-                    className="absolute inset-0 size-full"
-                />
+            <div ref={frameRef} className="relative min-h-0 flex-1">
                 {hasFailed ? (
                     <Notice isWarning>
                         The valley stopped. Reload to try again.

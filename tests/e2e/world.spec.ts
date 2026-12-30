@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { REPLAY, REPLAY_HASH } from '../../resources/js/game/sim/replay';
 import type { Reply, Request } from '../../resources/js/game/worker/runner';
+import { longestGap } from './valley';
 
 // The engine must run without a picture.
 test.use({ launchOptions: { args: ['--disable-3d-apis'] } });
@@ -111,28 +112,7 @@ test('the page stays responsive at top speed', async ({ page }, testInfo) => {
         .poll(async () => Number(await tick.innerText()))
         .toBeGreaterThan(10_000);
 
-    const longest = await page.evaluate(
-        () =>
-            new Promise<number>((resolve) => {
-                const start = performance.now();
-                let last = start;
-                let longestGap = 0;
-
-                const frame = () => {
-                    const now = performance.now();
-                    longestGap = Math.max(longestGap, now - last);
-                    last = now;
-
-                    if (now - start < 3000) {
-                        requestAnimationFrame(frame);
-                    } else {
-                        resolve(longestGap);
-                    }
-                };
-
-                requestAnimationFrame(frame);
-            }),
-    );
+    const longest = await longestGap(page);
     testInfo.annotations.push({
         type: 'longest gap between frames',
         description: `${longest.toFixed(1)} ms`,

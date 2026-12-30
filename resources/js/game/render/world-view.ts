@@ -19,6 +19,8 @@ export interface WorldViewOptions {
     onProgress: (done: number, total: number) => void;
     /** The graphics context is gone. Nothing is drawn after this. */
     onLost: () => void;
+    /** Nothing calls it until there is picking (0.2.7). */
+    onPick: (node: number) => void;
 }
 
 export interface WorldView {
