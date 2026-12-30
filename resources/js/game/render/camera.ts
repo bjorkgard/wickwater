@@ -52,6 +52,8 @@ export class MapCamera {
         this.controls.addEventListener('end', () => (this.isHeld = false));
 
         if (canvas) {
+            // Before MapControls, or it would hear these keys first.
+            window.addEventListener('keydown', this.leaveToBrowser);
             this.controls.listenToKeyEvents(window);
         }
 
@@ -90,8 +92,22 @@ export class MapCamera {
     }
 
     dispose(): void {
+        window.removeEventListener('keydown', this.leaveToBrowser);
         this.controls.dispose();
     }
+
+    /**
+     * With Cmd, Ctrl or Alt an arrow belongs to the browser, as in Back.
+     * MapControls would move the camera and cancel it.
+     */
+    private readonly leaveToBrowser = (event: KeyboardEvent) => {
+        if (
+            (event.metaKey || event.ctrlKey || event.altKey) &&
+            event.code.startsWith('Arrow')
+        ) {
+            event.stopImmediatePropagation();
+        }
+    };
 }
 
 function riverNearMiddle(ground: Ground): Vector3 {

@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { MAP_SIZES } from '../sim/map';
 import { testValley } from '../sim/test-valley';
 import { MapCamera } from './camera';
@@ -126,5 +126,76 @@ describe('the camera', () => {
 
         expect(movesAfterPush(false)).toBe(true);
         expect(movesAfterPush(true)).toBe(false);
+    });
+});
+
+describe('the keyboard', () => {
+    const ground = new Ground(testValley(128));
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** A camera with a canvas that only knows what MapControls asks of it. */
+    const open = () => {
+        const keyboard = new EventTarget();
+        vi.stubGlobal('window', keyboard);
+        const canvas = Object.assign(new EventTarget(), {
+            clientHeight: 600,
+            style: {},
+            ownerDocument: new EventTarget(),
+        });
+        const view = new MapCamera(
+            ground,
+            true,
+            canvas as unknown as HTMLCanvasElement,
+        );
+        /** What one press changes. */
+        const press = (more: object) => {
+            const event = Object.assign(
+                new Event('keydown', { cancelable: true }),
+                { code: 'ArrowLeft', ...more },
+            );
+            const target = view.target.clone();
+            const eye = view.eye.position.clone();
+            keyboard.dispatchEvent(event);
+            view.update();
+
+            return {
+                isTaken: event.defaultPrevented,
+                hasMoved: view.target.distanceTo(target) > 0.1,
+                hasTurned: view.eye.position.distanceTo(eye) > 0.1,
+            };
+        };
+
+        return { view, press };
+    };
+
+    it('moves with an arrow, and turns with Shift and an arrow', () => {
+        const { press } = open();
+        expect(press({})).toMatchObject({ isTaken: true, hasMoved: true });
+        expect(press({ shiftKey: true })).toEqual({
+            isTaken: true,
+            hasMoved: false,
+            hasTurned: true,
+        });
+    });
+
+    it.each(['metaKey', 'ctrlKey', 'altKey'])(
+        'leaves an arrow with %s to the browser',
+        (key) => {
+            const { press } = open();
+            const nothing = {
+                isTaken: false,
+                hasMoved: false,
+                hasTurned: false,
+            };
+            expect(press({ [key]: true })).toEqual(nothing);
+            expect(press({ [key]: true, shiftKey: true })).toEqual(nothing);
+        },
+    );
+
+    it('is let go with the camera', () => {
+        const { view, press } = open();
+        view.dispose();
+        expect(press({}).isTaken).toBe(false);
     });
 });
