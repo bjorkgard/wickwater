@@ -61,9 +61,30 @@ describe.each(MAP_SIZES)('the test valley at size %i', (size) => {
         }
     });
 
-    it('has every kind of ground and resource', () => {
-        expect(new Set(map.terrain)).toEqual(new Set(Object.values(TERRAIN)));
-        expect(new Set(map.resource)).toEqual(new Set(Object.values(RESOURCE)));
+    it('has its own kinds of ground and resource', () => {
+        const { grass, marsh, rock, shore, snow } = TERRAIN;
+        const { none, timber, stone, fish, iron, coal } = RESOURCE;
+
+        expect(new Set(map.terrain)).toEqual(
+            new Set([grass, marsh, rock, shore, snow]),
+        );
+        expect(new Set(map.resource)).toEqual(
+            new Set([none, timber, stone, fish, iron, coal]),
+        );
+    });
+
+    it('has ground water and animals on dry land only', () => {
+        const wrong = nodes.filter(
+            (node) =>
+                (map.groundWater[node] > 0 || map.animals[node] > 0) &&
+                (isWet(node) ||
+                    map.terrain[node] === TERRAIN.rock ||
+                    map.terrain[node] === TERRAIN.snow),
+        );
+
+        expect(wrong).toEqual([]);
+        expect(map.groundWater.some((amount) => amount > 0)).toBe(true);
+        expect(map.animals.some((count) => count > 0)).toBe(true);
     });
 
     it('keeps resources where they belong', () => {

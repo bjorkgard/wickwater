@@ -16,7 +16,7 @@ concurrency:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     services:
       mysql:
@@ -53,11 +53,8 @@ jobs:
       - name: Setup Application
         run: composer setup
 
-      - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
-
       - name: Run CI Checks
-        run: composer ci:check
+        run: composer ci:check:without-browser
 
       # The command above uses SQLite. This repeats the PHP tests on the real database type.
       - name: Run PHP tests on MySQL
@@ -65,3 +62,44 @@ jobs:
         env:
           DB_CONNECTION: mysql
           DB_DATABASE: river_valley
+
+  # The browser tests of `composer ci:check`, in parts, because one machine needs more than 30 minutes.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Setup Application
+        run: composer setup
+        # There is no MySQL here. The browser tests bring their own SQLite database.
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser tests
+        run: npx playwright test --project=chromium --fully-parallel --workers=1 --shard=${{ matrix.shard }}/6

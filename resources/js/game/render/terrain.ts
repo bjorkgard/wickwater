@@ -1,5 +1,15 @@
-import { BufferAttribute, BufferGeometry, Mesh, Vector2 } from 'three';
+import {
+    BoxGeometry,
+    BufferAttribute,
+    BufferGeometry,
+    CylinderGeometry,
+    InstancedMesh,
+    Matrix4,
+    Mesh,
+    Vector2,
+} from 'three';
 import type { MeshStandardMaterial, Vector3 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { neighbour, TERRAIN } from '../sim/map';
 import type { GameMap, MapSize } from '../sim/map';
 import {
@@ -13,7 +23,8 @@ import {
 import type { Ground } from './ground';
 import { color, surface } from './look.js';
 import type { Files } from './look.js';
-import { Water } from './water';
+import { ROAD_PARS, RoadPicture } from './roads';
+import { Water, worn } from './water';
 
 export { DROP };
 
@@ -57,6 +68,14 @@ const GULLIES = [
 /** The order of the four numbers in `aKind`. Grass is what is left. */
 const KINDS = [TERRAIN.marsh, TERRAIN.rock, TERRAIN.shore, TERRAIN.snow];
 
+/** The order in `aRare`, which only maps with one of these have. */
+const RARE = [
+    TERRAIN.mountain,
+    TERRAIN.desert,
+    TERRAIN.wasteland,
+    TERRAIN.lava,
+];
+
 /** Lets the page do its own work between two pieces, when it is time to. */
 export type Rest = () => Promise<void>;
 
@@ -70,9 +89,10 @@ export async function createTerrain(
     rest: Rest,
     onPart: () => void,
     water = new Water(ground),
+    roads = new RoadPicture(ground),
 ): Promise<LandMesh[]> {
     const meshes: LandMesh[] = [];
-    const land = landMaterial(ground, files);
+    const land = landMaterial(ground, files, roads);
     const kinds = await kindsOf(ground.map, rest);
     const add = (
         geometry: BufferGeometry,
@@ -147,15 +167,21 @@ export function squaresOf(size: MapSize): [column: number, row: number][] {
     return squares;
 }
 
+function hasRare({ terrain }: GameMap): boolean {
+    return terrain.some((kind) => RARE.includes(kind));
+}
+
 /**
- * How much of each of `KINDS` every node shows, averaged over the nodes around
- * it, so one kind gives way to the next over several meters.
+ * How much of each of `KINDS`, and of `RARE` if the map has any, every node
+ * shows, averaged over the nodes around it, so one kind gives way to the next
+ * over several meters.
  */
 export async function kindsOf(map: GameMap, rest: Rest): Promise<Float32Array> {
-    const count = KINDS.length;
+    const all = hasRare(map) ? [...KINDS, ...RARE] : KINDS;
+    const count = all.length;
     let kinds = new Float32Array(map.terrain.length * count);
     map.terrain.forEach((terrain, node) => {
-        const kind = KINDS.indexOf(terrain);
+        const kind = all.indexOf(terrain);
 
         if (kind !== -1) {
             kinds[node * count + kind] = 1;
@@ -163,8 +189,9 @@ export async function kindsOf(map: GameMap, rest: Rest): Promise<Float32Array> {
     });
 
     for (let round = 0; round < 7; round++) {
-        // Only snow, the last one, goes on: it thins out over a longer way.
-        const first = round < 2 ? 0 : KINDS.indexOf(TERRAIN.snow);
+        // Only snow goes on: it thins out over a longer way.
+        const snow = KINDS.indexOf(TERRAIN.snow);
+        const [first, end] = round < 2 ? [0, count] : [snow, snow + 1];
         const before = kinds;
         kinds = before.slice();
 
@@ -177,14 +204,14 @@ export async function kindsOf(map: GameMap, rest: Rest): Promise<Float32Array> {
                 if (other !== -1) {
                     nodes++;
 
-                    for (let kind = first; kind < count; kind++) {
+                    for (let kind = first; kind < end; kind++) {
                         kinds[node * count + kind] +=
                             before[other * count + kind];
                     }
                 }
             }
 
-            for (let kind = first; kind < count; kind++) {
+            for (let kind = first; kind < end; kind++) {
                 kinds[node * count + kind] /= nodes;
             }
 
@@ -483,6 +510,9 @@ class Corners {
     readonly places: Float32Array;
     private readonly normals: Float32Array;
     private readonly kinds: Float32Array;
+    private readonly rare: Float32Array | null;
+    /** How many kinds `mapKinds` has for every node. */
+    private readonly perNode: number;
     /** Meters above the nearby water. */
     readonly above: Float32Array;
     private count = 0;
@@ -496,10 +526,13 @@ class Corners {
         this.normals = new Float32Array(total * 3);
         this.kinds = new Float32Array(total * 4);
         this.above = new Float32Array(total);
+        this.perNode = mapKinds.length / ground.map.terrain.length;
+        this.rare =
+            this.perNode > KINDS.length ? new Float32Array(total * 4) : null;
     }
 
     add(x: number, z: number): void {
-        const { ground, mapKinds } = this;
+        const { ground, mapKinds, perNode } = this;
         const i = this.count++;
         const y = ground.height(x, z);
         const outside = Math.hypot(
@@ -527,10 +560,16 @@ class Corners {
         }
 
         if (outside < WILD) {
+            const share = (kind: number) =>
+                ground.mix(x, z, (node) => mapKinds[node * perNode + kind]) *
+                (1 - smoothstep(0, WILD, outside));
+
             for (let kind = 0; kind < KINDS.length; kind++) {
-                this.kinds[i * 4 + kind] =
-                    ground.mix(x, z, (node) => mapKinds[node * 4 + kind]) *
-                    (1 - smoothstep(0, WILD, outside));
+                this.kinds[i * 4 + kind] = share(kind);
+
+                if (this.rare) {
+                    this.rare[i * 4 + kind] = share(KINDS.length + kind);
+                }
             }
         }
 
@@ -576,29 +615,94 @@ class Corners {
         geometry.setAttribute('normal', new BufferAttribute(this.normals, 3));
         geometry.setAttribute('aKind', new BufferAttribute(this.kinds, 4));
         geometry.setAttribute('aAbove', new BufferAttribute(this.above, 1));
+
+        if (this.rare) {
+            geometry.setAttribute('aRare', new BufferAttribute(this.rare, 4));
+        }
+
         geometry.setIndex(new BufferAttribute(index, 1));
 
         return geometry;
     }
 }
 
-/** Grass that turns to dry grass, mud, rock and snow by kind and by slope. */
-function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
-    return surface(files, 'sparse_grass', {
+type PostMesh = InstancedMesh<BufferGeometry, MeshStandardMaterial>;
+
+/** Wooden mooring posts at every place where a harbor may stand, as one mesh. */
+export function harborPosts(ground: Ground, files: Files): PostMesh[] {
+    const { harbors } = ground.map;
+
+    if (harbors.length === 0) {
+        return [];
+    }
+
+    // Mooring posts: one taller than the reeds, a low one and a rail between them.
+    // A single post with a plank across would look like a grave.
+    const post = new CylinderGeometry(0.17, 0.24, 4.4, 9, 6);
+    const low = new CylinderGeometry(0.17, 0.24, 2.4, 9, 4);
+    const rail = new BoxGeometry(1.7, 0.22, 0.14, 6, 1, 1);
+    const posts = new InstancedMesh(
+        worn(
+            mergeGeometries([
+                post.translate(-0.7, 1.8, 0),
+                low.translate(0.7, 0.8, 0),
+                rail.translate(0, 1.1, 0.22),
+            ]),
+            0.05,
+        ),
+        surface(files, 'bark_brown_02', { metres: 1.2, tint: '#fff4e2' }),
+        harbors.length,
+    );
+    harbors.forEach((node, i) => {
+        const { x, y, z } = ground.position(node);
+        posts.setMatrixAt(i, new Matrix4().makeTranslation(x, y, z));
+    });
+    posts.castShadow = true;
+    posts.receiveShadow = true;
+
+    return [posts];
+}
+
+/**
+ * Grass that turns to dry grass, mud, rock and snow by kind and by slope. The
+ * rare kinds have a part of the shader that other maps leave out.
+ */
+function landMaterial(
+    ground: Ground,
+    files: Files,
+    roads: RoadPicture,
+): MeshStandardMaterial {
+    const rare = hasRare(ground.map);
+
+    const material = surface(files, 'sparse_grass', {
         metres: 3.2,
         bump: 1.1,
         vary: 0.5,
-        key: 'land',
+        key: rare ? 'rare land' : 'land',
         uniforms: {
             uMap: { value: new Vector2(ground.width, ground.depth) },
+            ...roads.uniforms,
             tRock: { value: color(files, 'rock_face_03') },
             tMud: { value: color(files, 'brown_mud_leaves_01') },
             tDry: { value: color(files, 'withered_grass') },
+            ...(rare && {
+                tSand: { value: color(files, 'sand_01') },
+                tClay: { value: color(files, 'mud_cracked_dry_03') },
+                tBurnt: { value: color(files, 'burned_ground_01') },
+            }),
         },
         hook: {
-            vpars: 'attribute vec4 aKind; attribute float aAbove; varying vec4 vKind; varying float vAbove;',
-            vert: 'vKind = aKind; vAbove = aAbove;',
-            pars: 'varying vec4 vKind; varying float vAbove; uniform vec2 uMap; uniform sampler2D tRock, tMud, tDry;',
+            vpars:
+                'attribute vec4 aKind; attribute float aAbove; varying vec4 vKind; varying float vAbove;' +
+                (rare ? 'attribute vec4 aRare; varying vec4 vRare;' : ''),
+            vert:
+                'vKind = aKind; vAbove = aAbove;' +
+                (rare ? 'vRare = aRare;' : ''),
+            pars:
+                'varying vec4 vKind; varying float vAbove; uniform vec2 uMap; uniform sampler2D tRock, tMud, tDry; float gRoad = 0.;' +
+                ROAD_PARS +
+                (rare ? RARE_PARS : ''),
+            norm: (rare ? RARE_NORMAL : '') + 'ny.xy *= 1. - gRoad * .5;',
             color: `{
                 float n = vn(vWp.xz * .05) * .6 + vn(vWp.xz * .4) * .4, up = normalize(vWn).y;
                 float big = smoothstep(0., 300., length(max(vec2(0.), max(-vWp.xz, vWp.xz - uMap))));
@@ -627,9 +731,129 @@ function landMaterial(ground: Ground, files: Files): MeshStandardMaterial {
                     float snow = cover * smoothstep(.5, .74, up + (n - .5) * .2 + (grain - .3) * .5);
                     g = mix(g, vec3(.48, .495, .515), smoothstep(.25, .8, snow + (grain - .32) * 1.1));
                 }
+                ${rare ? RARE_COLOR : ''}
+                ${roadColor(rare)}
                 g *= mix(.42, 1., smoothstep(-.1, .5, vAbove + (n - .5) * .3));
                 diffuseColor.rgb = g;
             }`,
         },
     });
+    const compile = material.onBeforeCompile.bind(material);
+    material.onBeforeCompile = (shader, renderer) => {
+        compile(shader, renderer);
+        shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <lights_physical_fragment>',
+            `#include <lights_physical_fragment>
+            // Seen from low, the sky mirrored in dark earth would turn it gray.
+            material.specularColor *= 1. - gRoad;
+            material.specularColorBlended *= 1. - gRoad;
+            material.specularF90 *= 1. - gRoad;`,
+        );
+    };
+
+    return material;
 }
+
+/**
+ * Two ruts, the marks of hooves between and beside them, and flat stones in the
+ * soft places. What is small fades before it flickers.
+ */
+const DONKEY_ROAD = `
+vec2 bent = vWp.xz + (vec2(vn(vWp.xz * 1.7), vn(vWp.xz * 1.7 + 9.)) - .5) * .5;
+float fine = smoothstep(.35, .12, across), lane = ways.y + (n - .5) * .12;
+float rut = smoothstep(.17, .07, abs(lane - .44));
+earth *= mix(mix(1.15, .8, smoothstep(.1, .7, lane)), .3, rut);
+vec2 hoof = bent * 2.7, tread = floor(hoof), foot = hoof - tread - .5 - (vec2(hh(tread), hh(tread + 7.7)) - .5) * .5;
+// A ring that is open at one side.
+float mark = smoothstep(.09, .03, abs(length(foot * vec2(1.25, 1.)) - .19)) * smoothstep(-.14, -.04, foot.y) * smoothstep(.35, .45, hh(tread + 3.1));
+earth *= 1. - mark * fine * (1. - rut) * .75;
+vec2 slab = bent * 1.5, bed = floor(slab), at = slab - bed - .5 - (vec2(hh(bed + 1.3), hh(bed + 5.9)) - .5) * .3;
+float laid = step(.62, hh(bed + 11.)), rim = max(abs(at.x) * 1.1 + abs(at.y) * .5, abs(at.y) * 1.15 + abs(at.x) * .3) + (speck - .5) * .12;
+earth = mix(earth, earth * .5, laid * smoothstep(.40, .34, rim));
+earth = mix(earth, vec3(.105, .095, .082) * (.7 + hh(bed + 2.) * .6) * (.6 + speck * .8), laid * smoothstep(.34, .29, rim) * trod);`;
+
+// Trodden earth, and crushed stone where a road crosses rock.
+const roadColor = (rare: boolean) => `
+vec2 ways = fromRoads(vWp.xz);
+float way = fromRoad(vWp.xz);
+if (way < 1.) {
+    // Meters that a pixel covers. A road fades far away, before it flickers.
+    float across = (abs(gX.x) + abs(gX.z) + abs(gY.x) + abs(gY.z)) / uM.x, soft = .08 + across * .3;
+    // Grass creeps in from the sides.
+    float side = .5 + (speck - .5) * .55;
+    // Less so on a donkey road, which is 1.6 m wide.
+    float trod = smoothstep(.8 + soft, .8 - soft, ways.y + (speck - .5) * .3);
+    gRoad = max(smoothstep(side + soft, side - soft, ways.x), trod) * smoothstep(6., 2.5, across);
+    float packed = smoothstep(.45, .1, ways.x + (n - .5) * .3);
+    // Peat. The scan gives only light and dark, because its leaves are red and green.
+    vec3 earth = vec3(.50, .33, .21) * dot(tri(tMud).rgb, vec3(.33)) * mix(.6, 1.15, packed);
+    float hard = smoothstep(.4, .7, ${rare ? 'max(vKind.y, vRare.x)' : 'vKind.y'});
+    if (hard > 0.) earth = mix(earth, textureGrad(tRock, gP.xz * 3., gX.xz * 3., gY.xz * 3.).rgb * mix(vec3(1., 1.4, 2.1), vec3(1.4, 1.95, 2.9), packed), hard);
+    if (trod > 0.) {
+        ${DONKEY_ROAD}
+    }
+    g = mix(g, earth, gRoad);
+}`;
+
+const RARE_PARS = `
+varying vec4 vRare; uniform sampler2D tSand, tClay, tBurnt;
+// How little the blades of grass show in the light, and the ripples of sand.
+float gBare = 0., gSoot = 0.; vec2 gRipple = vec2(0.);
+// A picture laid \`far\` times as large as the grass.
+vec3 large(sampler2D t, float far){ vec3 c = vec3(0.); float k = 1. / far;
+    if (gW.x > 0.) c += textureGrad(t, gP.zy * k, gX.zy * k, gY.zy * k).rgb * gW.x;
+    if (gW.y > 0.) c += textureGrad(t, gP.xz * k, gX.xz * k, gY.xz * k).rgb * gW.y;
+    if (gW.z > 0.) c += textureGrad(t, gP.xy * k, gX.xy * k, gY.xy * k).rgb * gW.z;
+    return c; }
+vec2 spot(vec2 cell){ return cell + .5 + (vec2(hh(cell), hh(cell + 17.3)) - .5) * .8; }
+// Meters to the nearest crack between plates of cooled lava.
+float crack(vec2 p){ vec2 cell = floor(p), a = vec2(0.); float near = 9., edge = 9.;
+    for (int i = 0; i < 9; i++) { vec2 s = spot(cell + vec2(i % 3 - 1, i / 3 - 1)); float d = distance(p, s); if (d < near) { near = d; a = s; } }
+    for (int i = 0; i < 25; i++) { vec2 s = spot(cell + vec2(i % 5 - 2, i / 5 - 2)), way = s - a; if (dot(way, way) > 1e-4) edge = min(edge, dot((a + s) * .5 - p, normalize(way))); }
+    return edge; }
+`;
+
+const RARE_COLOR = `
+if (max(max(vRare.x, vRare.y), max(vRare.z, vRare.w)) > 0.) {
+    vec4 rare = smoothstep(.3, .7, vRare + ((n - .5) * .8 + (speck - .5) * 1.2) * vRare * (1. - vRare) * 4.);
+    // Meters that a pixel covers. Steps worked out inside an \`if\` are not reliable.
+    float pixel = (abs(gX.x) + abs(gX.z) + abs(gY.x) + abs(gY.z)) / uM.x;
+    gBare = max(max(rare.x, rare.y), max(rare.z, rare.w));
+    if (rare.x > 0.) {
+        // Dark slate in layers, with rust where ore comes to the surface.
+        vec3 rk = mix(tri(tRock).rgb, large(tRock, 4.), .5);
+        float layer = vn(vec2(vWp.y * .9 + n * 6., vWp.x * .05)) * .5 + vn(vec2(vWp.y * 3.1 + speck * 3., vWp.z * .08)) * .5;
+        float grain = dot(rk, vec3(.33));
+        vec3 slate = grain * smoothstep(.02, .22, grain) * mix(vec3(.32, .36, .42), vec3(.60, .65, .72), smoothstep(.3, .7, layer));
+        slate = mix(slate, rk * vec3(.85, .56, .36), smoothstep(.6, .85, vn(vWp.xz * .21 + 5.) * .5 + layer * .3 + speck * .2) * .75);
+        g = mix(g, slate, rare.x);
+    }
+    if (rare.y > 0.) {
+        // Wind draws ripples in the sand. They fade before they flicker.
+        float across = dot(vWp.xz, vec2(.94, .34)) * 4.2 + vn(vWp.xz * .12) * 9. + vn(vWp.xz * .5) * 1.6;
+        float seen = rare.y * smoothstep(1.6, .4, pixel * 5.);
+        gRipple = vec2(.94, -.34) * cos(across) * .22 * seen;
+        g = mix(g, mix(tri(tSand).rgb, large(tSand, 6.), .4) * vec3(1.42, 1.24, 1.1) * (1. + sin(across) * .07 * seen), rare.y);
+    }
+    if (rare.z > 0.) {
+        // Cracks of three sizes, so some show from any distance.
+        vec3 clay = large(tClay, 2.2) * mix(vec3(1.), large(tClay, 9.) / vec3(.63, .40, .23), .8) * mix(vec3(1.), large(tClay, 31.) / vec3(.63, .40, .23), .6);
+        // Halfway to the color of worked clay, and dull.
+        g = mix(g, mix(clay, vec3(.323, .105, .056) * dot(clay, vec3(.8)), .5) * vec3(.9, .92, .72) * mix(.24, .40, speck), rare.z);
+    }
+    if (rare.w > 0.) {
+        vec2 bent = vWp.xz * .3 + vec2(vn(vWp.xz * .7), vn(vWp.xz * .7 + 31.)) * .5;
+        float gap = crack(bent) / .3, heat = smoothstep(.56, .78, vn(vWp.xz * .07 + 11.) * .7 + n * .3);
+        // A crack thinner than a pixel gives it only a part of its light.
+        // Together the cracks cover less than a tenth of the lava.
+        float wide = .015 + .045 * heat, glow = smoothstep(wide + pixel * .5, 0., gap) * rare.w / (1. + pixel * .5 / wide);
+        gSoot = rare.w;
+        // Soot, with little of the scan, which has pale needles in it.
+        g = mix(g, mix(tri(tBurnt).rgb * .25, vec3(.011, .008, .007), .75), rare.w);
+        totalEmissiveRadiance += mix(vec3(.5, .05, .004), vec3(3., .75, .15), glow * heat) * glow * heat;
+    }
+}`;
+
+// A metal mirrors the sky in its own color, so black crust stays black.
+const RARE_NORMAL =
+    'metalnessFactor = gSoot; ny.xy = ny.xy * (1. - gBare * .6) + gRipple; nx.xy *= 1. - gBare * .3; nz.xy *= 1. - gBare * .3;';

@@ -33,6 +33,30 @@ describe.each(MAP_SIZES)('the ground at size %i', (size) => {
         expect(wrong).toEqual([]);
     });
 
+    it('is level under every headquarters, from wall to wall', () => {
+        expect(ground.sites).toHaveLength(2);
+
+        for (const { x, y, z } of ground.sites) {
+            const off: number[] = [];
+
+            for (let across = -3.7; across <= 3.71; across += 0.1) {
+                for (let deep = -2.5; deep <= 2.51; deep += 0.1) {
+                    // The front looks 30 degrees east of south.
+                    const east = across * Math.cos(Math.PI / 6) + deep / 2;
+                    const south = deep * Math.cos(Math.PI / 6) - across / 2;
+                    const slope = ground.slope(x + east, z + south);
+                    off.push(
+                        Math.abs(ground.height(x + east, z + south) - y),
+                        Math.abs(slope.east),
+                        Math.abs(slope.south),
+                    );
+                }
+            }
+
+            expect(Math.max(...off)).toBeLessThan(1e-9);
+        }
+    });
+
     it('finds the nearest node from anywhere around it', () => {
         const reach = SPACING * 0.49;
         const wrong = nodes.filter((node) => {
@@ -104,6 +128,26 @@ describe('the ground', () => {
         // A slope of 2 rises 2 cm in this step; a facet would bend by tenths.
         expect(largestJump).toBeLessThan(0.02);
         expect(largestBend).toBeLessThan(0.01);
+    });
+
+    it('knows how steep it is beside a headquarters', () => {
+        const [{ x, z }] = ground.sites;
+        const step = 1e-4;
+
+        for (let i = 0; i < 200; i++) {
+            const [atX, atZ] = [
+                x + Math.cos(i) * (2 + i / 40),
+                z + Math.sin(i) * (2 + i / 40),
+            ];
+            const rise = (east: number, south: number) =>
+                (ground.height(atX + east, atZ + south) -
+                    ground.height(atX - east, atZ - south)) /
+                (2 * step);
+            const slope = ground.slope(atX, atZ);
+            // Rounding makes `slope` a little softer than the land itself.
+            expect(Math.abs(slope.east - rise(step, 0))).toBeLessThan(0.1);
+            expect(Math.abs(slope.south - rise(0, step))).toBeLessThan(0.1);
+        }
     });
 
     it('knows how steep its bumps are', () => {

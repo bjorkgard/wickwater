@@ -12,12 +12,14 @@ import type { Mesh, Texture } from 'three';
 import { beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { MAP_SIZES, RESOURCE, TERRAIN } from '../sim/map';
 import type { MapSize } from '../sim/map';
+import { sampleGrounds } from '../sim/sample-grounds';
 import { testValley } from '../sim/test-valley';
 import { Ground } from './ground';
 import type { Files } from './look.js';
 import { createPlants, plantsIn, plantSquaresOf } from './plants';
 import type { Kind, Plant, PlantMesh } from './plants';
 import { createTerrain } from './terrain';
+import { RoadPicture } from './roads';
 import { Water } from './water';
 
 // Node cannot load pictures or draw them, and no test here looks at one.
@@ -206,7 +208,14 @@ describe('the drawn plants', () => {
     const build = (calm = false) => {
         const ground = new Ground(testValley(size));
 
-        return createPlants(ground, new Water(ground), files(), calm, rest);
+        return createPlants(
+            ground,
+            new Water(ground),
+            files(),
+            calm,
+            rest,
+            new RoadPicture(ground),
+        );
     };
 
     it('switch once at the border distance, not back and forth', async () => {
@@ -385,5 +394,48 @@ describe('the drawn plants', () => {
         calm.setWind({ direction: 4, strength: 8 });
         calm.update(new Vector3(), 1000);
         expect(calm.wind.value.length()).toBe(0);
+    });
+});
+
+describe('headquarters', () => {
+    it.each([
+        ['valley', testValley(128)],
+        ['sample map', sampleGrounds()],
+    ])('of the %s have nothing growing or lying inside', (_, map) => {
+        const ground = new Ground(map);
+        const { reed, tuft, pine, broad, boulder } = allPlants(ground);
+        const nearest = (list: Plant[]) =>
+            Math.min(...list.map(({ x, z }) => ground.fromWalls(x, z)));
+
+        // Blades of grass reach half a meter to the side.
+        expect(nearest([...reed, ...tuft])).toBeGreaterThan(0.6);
+        expect(nearest([...reed, ...tuft])).toBeLessThan(2);
+        // And a crown nearly three.
+        expect(nearest([...pine, ...broad, ...boulder])).toBeGreaterThan(3);
+    });
+});
+
+describe('harbor places', () => {
+    it('are kept free of reeds and grass, so the post can be seen', () => {
+        const map = sampleGrounds();
+        const ground = new Ground(map);
+        const { reed, tuft } = allPlants(ground);
+        const nearest = map.harbors.map((node) => {
+            const { x, z } = ground.position(node);
+
+            return Math.min(
+                ...[...reed, ...tuft].map((plant) =>
+                    Math.hypot(plant.x - x, plant.z - z),
+                ),
+            );
+        });
+
+        expect(nearest).toHaveLength(3);
+
+        for (const distance of nearest) {
+            expect(distance).toBeGreaterThanOrEqual(7);
+            // The shore around it still has its reeds.
+            expect(distance).toBeLessThan(20);
+        }
     });
 });

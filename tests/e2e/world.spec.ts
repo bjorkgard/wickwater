@@ -35,6 +35,14 @@ test('an unknown map size opens the medium map', async ({ page }) => {
     await expect(page.getByText('Medium, 128 by 128')).toBeVisible();
 });
 
+test('the sample map opens by name', async ({ page }) => {
+    await page.goto('/world?map=grounds&size=huge');
+    await expect(page.getByText('Every ground, 128 by 128')).toBeVisible();
+
+    await page.goto('/world?map=toString');
+    await expect(page.getByText('Medium, 128 by 128')).toBeVisible();
+});
+
 test('the visitor is told when the engine cannot start', async ({ page }) => {
     await page.route(/sim\.worker.*\.js/, (route) => route.abort());
     await page.goto('/world');

@@ -77,8 +77,14 @@ const DEPOSITS = [
     [RESOURCE.timber, 560, 660, 60, 120],
 ];
 
+/** x, y. Both lie west of the river, on open level grass. */
+const STARTS = [
+    [460, 364],
+    [452, 468],
+];
+
 /** Positions are counted in sixteenths of a meter, so divisions stay smooth. */
-const FINE = 16;
+export const FINE = 16;
 
 /** Where each neighbour direction points, in thousandths. Starts at 1. */
 const DIRECTIONS = [
@@ -102,6 +108,10 @@ export function testValley(size: MapSize): GameMap {
         flow: new Uint8Array(nodes),
         resource: new Uint8Array(nodes),
         amount: new Uint8Array(nodes),
+        groundWater: new Uint8Array(nodes),
+        animals: new Uint8Array(nodes),
+        harbors: [],
+        starts: STARTS.map(([x, y]) => nodeAt(size, x, y)),
     };
     const river = roundCorners(
         RIVER.map(([x, y, halfWidth, level]) => [
@@ -151,13 +161,23 @@ export function testValley(size: MapSize): GameMap {
     smoothGround(map);
     setFlow(map, river, nearest);
     setTerrain(map);
-    setResources(map);
+    setResources(map, DEPOSITS);
+    setLife(map);
 
     return map;
 }
 
+export function nodeAt(size: MapSize, x: number, y: number): number {
+    return (
+        Math.floor((y * size) / LENGTH) * size + Math.floor((x * size) / WIDTH)
+    );
+}
+
 /** Meters of the huge map, times `FINE`. */
-function position(size: MapSize, node: number): { x: number; y: number } {
+export function position(
+    size: MapSize,
+    node: number,
+): { x: number; y: number } {
     const row = Math.floor(node / size);
     const halfColumns = (node % size) * 2 + (row % 2);
 
@@ -243,7 +263,7 @@ function groundAt(x: number, y: number, fromWater: number): number {
 }
 
 /** Squared distance to a spot: 0 at its middle, 1024 at its radius. */
-function closeness(
+export function closeness(
     x: number,
     y: number,
     spotX: number,
@@ -259,7 +279,7 @@ function closeness(
 }
 
 /** Evens out creases, and never moves a shoreline. */
-function smoothGround(map: GameMap): void {
+export function smoothGround(map: GameMap): void {
     const before = map.height.slice();
 
     for (let node = 0; node < before.length; node++) {
@@ -382,7 +402,7 @@ function setTerrain(map: GameMap): void {
     }
 }
 
-function setResources(map: GameMap): void {
+export function setResources(map: GameMap, deposits: number[][]): void {
     const { size, height, water, terrain, resource, amount } = map;
 
     for (let node = 0; node < resource.length; node++) {
@@ -402,7 +422,7 @@ function setResources(map: GameMap): void {
                     return !isWet;
             }
         };
-        const deposit = DEPOSITS.find(
+        const deposit = deposits.find(
             ([kind, spotX, spotY, radius, chance]) =>
                 roll < chance &&
                 closeness(x, y, spotX, spotY, radius) + wobble * 3 < 1024 &&
@@ -416,8 +436,39 @@ function setResources(map: GameMap): void {
     }
 }
 
+/** Ground water lies highest near rivers, and animals keep to the woods. */
+export function setLife(map: GameMap): void {
+    const { size, height, water, terrain, resource, groundWater, animals } =
+        map;
+    const wettest = new Map([
+        [TERRAIN.grass, 12],
+        [TERRAIN.marsh, 16],
+        [TERRAIN.shore, 8],
+        [TERRAIN.wasteland, 3],
+    ]);
+
+    for (let node = 0; node < terrain.length; node++) {
+        const aboveWater = height[node] - water[node];
+
+        if (aboveWater < 0) {
+            continue;
+        }
+
+        groundWater[node] = Math.max(
+            0,
+            (wettest.get(terrain[node]) ?? 0) - Math.floor(aboveWater / 20),
+        );
+
+        const roll = scatter(Math.floor(node / size), node % size);
+
+        if (resource[node] === RESOURCE.timber && roll < 8) {
+            animals[node] = 1 + (roll % 3);
+        }
+    }
+}
+
 /** An even spread of 0 to 255 that depends only on the two numbers. */
-function scatter(a: number, b: number): number {
+export function scatter(a: number, b: number): number {
     const mixed = Math.imul(a, 374761393) ^ Math.imul(b, 668265263);
     const stirred = Math.imul(mixed ^ (mixed >>> 13), 1274126177);
 
@@ -425,7 +476,7 @@ function scatter(a: number, b: number): number {
 }
 
 /** Smooth bumps of 0 to 255, each about `meters` wide. */
-function noise(x: number, y: number, meters: number): number {
+export function noise(x: number, y: number, meters: number): number {
     const cell = meters * FINE;
     const column = Math.floor(x / cell);
     const row = Math.floor(y / cell);
@@ -446,7 +497,7 @@ function ease(part: number): number {
 }
 
 /** The whole part of the square root, by Newton's method. */
-function squareRoot(value: number): number {
+export function squareRoot(value: number): number {
     let guess = value;
     let better = Math.floor((value + 1) / 2);
 

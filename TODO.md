@@ -7,7 +7,7 @@ with soldiers, and reach the old beacons that show the way on.
 The rules are in `docs/game-design.md` and the stories are in `docs/campaigns.md`. Tasks point to them
 instead of repeating them.
 
-Current version: **0.2.0**
+Current version: **0.3.0**
 
 ## How to use this file
 
@@ -103,26 +103,26 @@ Current version: **0.2.0**
 
 ## 0.3.0 Roads and carriers
 
-- [ ] **0.3.1** Rewrite the art direction for the four peoples and the coast page, and make new samples of each people.
+- [x] **0.3.1** Rewrite the art direction for the four peoples and the coast page, and make new samples of each people.
       Done when: `docs/art-direction.md` and the sample show all four, nothing in them relies on the old plan, and you have approved them.
-- [ ] **0.3.2** Extend the map model with gold, granite, ground water, wild animals, mountain, desert, wasteland, lava, islands and harbor places.
+- [x] **0.3.2** Extend the map model with gold, granite, ground water, wild animals, mountain, desert, wasteland, lava, islands and harbor places.
       Add new numbers at the end, raise the file version, and draw the new ground on a sample map of its own.
       Done when: the sample map is identical after saving and loading, and every new kind of ground can be told apart at a glance.
-- [ ] **0.3.3** Place and remove flags, the stops where roads meet.
+- [x] **0.3.3** Place and remove flags, the stops where roads meet.
       Done when: tests cover every placement rule.
-- [ ] **0.3.4** Build roads between flags with a live preview, slope limits and clear refusal reasons.
+- [x] **0.3.4** Build roads between flags with a live preview, slope limits and clear refusal reasons.
       Done when: valid roads can be built and invalid ones explain why not.
-- [ ] **0.3.5** Add the headquarters with starting goods, settlers, donkeys and soldiers.
+- [x] **0.3.5** Add the headquarters with starting goods, settlers, donkeys and soldiers.
       Done when: a new game starts with a working headquarters, and its starting stock is written in `docs/game-design.md`.
-- [ ] **0.3.6** Assign one carrier to each road section and hand goods over at flags.
+- [x] **0.3.6** Assign one carrier to each road section and hand goods over at flags.
       Done when: goods travel across several sections to the right place.
-- [ ] **0.3.7** Route goods by travel cost and reroute when a road is removed.
+- [x] **0.3.7** Route goods by travel cost and reroute when a road is removed.
       Done when: no goods are lost or stuck in a 50,000-tick random road test.
-- [ ] **0.3.8** Show congestion and add a donkey to busy roads as a second carrier.
+- [x] **0.3.8** Show congestion and add a donkey to busy roads as a second carrier.
       Done when: a crowded road visibly speeds up after it gets its donkey.
-- [ ] **0.3.9** Animate walking, carrying and waiting settlers.
+- [x] **0.3.9** Animate walking, carrying and waiting settlers.
       Done when: 1,000 moving settlers stay smooth on your computer.
-- [ ] **0.3.10** Prove online play early: two browsers, one shared map, turns sent through Reverb.
+- [x] **0.3.10** Prove online play early: two browsers, one shared map, turns sent through Reverb.
       Done when: both browsers have equal state hashes after 30 minutes of road building.
 
 ## 0.4.0 A working economy

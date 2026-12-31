@@ -21,10 +21,12 @@ import type { Wind } from '../sim/engine';
 import { RESOURCE, TERRAIN } from '../sim/map';
 import type { MapSize } from '../sim/map';
 import { createRng, nextRandom } from '../sim/random';
-import { clamp, noise, smoothstep, SPACING } from './ground';
+import { clamp, LEVEL_END, noise, smoothstep, SPACING } from './ground';
 import type { Ground } from './ground';
 import { surface } from './look.js';
 import type { Files } from './look.js';
+import { ROAD_PARS } from './roads';
+import type { RoadPicture } from './roads';
 import type { Rest } from './terrain';
 import { worn } from './water';
 import type { Water } from './water';
@@ -44,6 +46,12 @@ const REORDER = 8;
 
 /** Meters from the eye where tufts have shrunk to nothing. */
 const TUFT_REACH = 110;
+
+/** Meters around a harbor place without reeds and grass, so its post shows. */
+const HARBOR_ROOM = 7;
+
+/** Meters from the middle of a road without reeds and grass. */
+const ROAD_ROOM = 0.95;
 
 /** Meters that plants go into the ground, so none floats on a slope. */
 const SUNK = 0.1;
@@ -84,9 +92,10 @@ const COLORS: Record<Kind, string> = {
 /** The approved sample warms leaves and blades on lit land by this much. */
 const WARM = new Color(1.12, 1.05, 0.86);
 
-type Random = () => number;
+/** Numbers from 0 to 1. */
+export type Random = () => number;
 
-function randomFrom(seed: number): Random {
+export function randomFrom(seed: number): Random {
     const rng = createRng(seed);
 
     return () => nextRandom(rng) / 2 ** 32;
@@ -124,6 +133,9 @@ export function plantsIn(
         tuft: [],
     };
     const rounds: Plant[][] = [];
+    const posts = ground.map.harbors.map((node) => ground.position(node));
+    const hidesPost = ({ x, z }: { x: number; z: number }) =>
+        posts.some((post) => Math.hypot(post.x - x, post.z - z) < HARBOR_ROOM);
 
     for (let i = 0; i < SQUARE * SQUARE; i++) {
         const node =
@@ -211,7 +223,11 @@ export function plantsIn(
             const spot = near(SPACING);
             const size = around(isReedy ? 0.35 : 0.45);
 
-            if (isDry(spot)) {
+            if (
+                isDry(spot) &&
+                !hidesPost(spot) &&
+                ground.fromWalls(spot.x, spot.z) > LEVEL_END
+            ) {
                 (rounds[round] ??= []).push(
                     plant(
                         spot,
@@ -248,8 +264,9 @@ export async function createPlants(
     files: Files,
     calm: boolean,
     rest: Rest,
+    roads: RoadPicture,
 ): Promise<Plants> {
-    const plants = new Plants(files, calm);
+    const plants = new Plants(files, calm, roads);
 
     for (const [column, row] of plantSquaresOf(ground.map.size)) {
         plants.add(plantsIn(ground, river, column, row));
@@ -277,6 +294,7 @@ export class Plants {
     constructor(
         files: Files,
         private readonly calm: boolean,
+        private readonly roads: RoadPicture,
     ) {
         const random = randomFrom(1);
         const bark = surface(files, 'bark_brown_02', {
@@ -294,9 +312,9 @@ export class Plants {
         this.bend(bark, 0.004);
         this.bend(needles, 0.004);
         this.bend(leaves, 0.004);
-        this.bend(blades, 0.12);
+        this.bend(blades, 0.12, 1e6, ROAD_ROOM);
         const grass = this.foliage(null);
-        this.bend(grass, 0.6, TUFT_REACH);
+        this.bend(grass, 0.6, TUFT_REACH, ROAD_ROOM);
 
         const pines = PINE_CARDS.map((cards, far) =>
             withTrunk(pine(random, cards), 11, 0.24, far === 1),
@@ -471,12 +489,14 @@ export class Plants {
 
     /**
      * Lets a storm push a plant `amount` meters aside at 1 m height, and four
-     * times as far at 2 m. Beyond `reach` meters it shrinks to nothing.
+     * times as far at 2 m. Beyond `reach` meters it shrinks to nothing, and so
+     * it does where the middle of a road is nearer than `room`.
      */
     private bend(
         material: MeshStandardMaterial,
         amount: number,
         reach = 1e6,
+        room = 0,
     ): void {
         const before = material.onBeforeCompile.bind(material);
         material.onBeforeCompile = (shader, renderer) => {
@@ -484,12 +504,13 @@ export class Plants {
             Object.assign(shader.uniforms, {
                 uWind: this.wind,
                 uTime: this.time,
-                uBend: { value: new Vector2(amount, reach) },
+                uBend: { value: new Vector3(amount, reach, room) },
+                ...this.roads.uniforms,
             });
             shader.vertexShader = shader.vertexShader
                 .replace(
                     '#include <common>',
-                    '#include <common>\nuniform vec2 uWind, uBend; uniform float uTime;',
+                    `#include <common>\nuniform vec2 uWind; uniform vec3 uBend; uniform float uTime;\n${ROAD_PARS}`,
                 )
                 .replace('#include <begin_vertex>', BEND);
         };
@@ -505,6 +526,7 @@ const BEND = `#include <begin_vertex>
     vec3 push = vec3(uWind.x, 0., uWind.y) * gust * uBend.x * position.y * position.y;
     transformed += push * mat3(instanceMatrix) / dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz);
     transformed *= 1. - smoothstep(uBend.y * .6, uBend.y, distance(cameraPosition, root));
+    if (uBend.z > 0. && fromRoad(root.xz) < uBend.z) transformed *= 0.;
 }`;
 
 /**
