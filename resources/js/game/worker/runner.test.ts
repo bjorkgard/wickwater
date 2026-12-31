@@ -4,6 +4,7 @@ import { KINDS, startingStock } from '../sim/goods';
 import { flagOf } from '../sim/headquarters';
 import { TERRAIN } from '../sim/map';
 import { REPLAY, REPLAY_HASH } from '../sim/replay';
+import { isDonkeyRoad } from '../sim/roads';
 import { testValley } from '../sim/test-valley';
 import { Runner } from './runner';
 import type { Reply } from './runner';
@@ -281,6 +282,57 @@ describe('snapshots', () => {
         const { carriers } = all.find(({ tick }) => tick === steps[0])!;
         expect(carriers).toMatchObject([
             { player: 0, from: flag, load: { kind: 1 } },
+        ]);
+    });
+
+    it('tells which roads and which walkers are donkeys, only when that changes', () => {
+        const flag = flagOf(128, testValley(128).starts[0]);
+        const middle = flag + 128;
+        start();
+        runner.receive({
+            type: 'command',
+            command: {
+                player: 0,
+                type: 'road',
+                node: flag,
+                steps: [3, 3, 2],
+                seq: 0,
+            },
+        });
+
+        for (let seq = 1; seq <= 40; seq++) {
+            runner.receive({
+                type: 'command',
+                command: {
+                    player: 0,
+                    type: 'send',
+                    node: flag + 3 * 128,
+                    kind: 1,
+                    seq,
+                },
+            });
+        }
+
+        letPass(90_000);
+
+        const roads = sent('snapshot').filter((one) => one.roads);
+        const donkeysIn = (one: (typeof roads)[number]) =>
+            one.carriers?.filter(({ kind }) => KINDS[kind] === 'donkey');
+        expect(
+            roads.map((one) =>
+                [flag, middle].map((node) => isDonkeyRoad(one.roads!, node)),
+            ),
+        ).toEqual([
+            [false, false],
+            [false, false],
+            [false, true],
+        ]);
+        // Its carrier steps onto it in tick 20, the first of 600 that count.
+        expect(roads.map(({ tick }) => tick)).toEqual([0, 1, 619]);
+        expect(roads.map(donkeysIn)).toMatchObject([
+            [],
+            [],
+            [{ player: 0, road: expect.any(Number) }],
         ]);
     });
 

@@ -118,7 +118,7 @@ Current version: **0.2.0**
       Done when: goods travel across several sections to the right place.
 - [x] **0.3.7** Route goods by travel cost and reroute when a road is removed.
       Done when: no goods are lost or stuck in a 50,000-tick random road test.
-- [ ] **0.3.8** Show congestion and add a donkey to busy roads as a second carrier.
+- [x] **0.3.8** Show congestion and add a donkey to busy roads as a second carrier.
       Done when: a crowded road visibly speeds up after it gets its donkey.
 - [ ] **0.3.9** Animate walking, carrying and waiting settlers.
       Done when: 1,000 moving settlers stay smooth on your computer.

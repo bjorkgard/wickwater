@@ -14,7 +14,8 @@ export type Flags = Int8Array<ArrayBuffer>;
 /**
  * The directions in which roads leave each node, direction 1 in the lowest bit.
  * Roads meet only at flags, so this says it all: a node in the middle of a road
- * has two of them, and a flag has one for each of its roads.
+ * has two of them, and a flag has one for each of its roads. In the middle of a
+ * donkey road every node has one more bit.
  */
 export type Roads = Uint8Array<ArrayBuffer>;
 
@@ -58,6 +59,9 @@ export interface RoadRefusal {
 export const LONGEST_ROAD = 100;
 
 const SHORTEST_ROAD = 2;
+
+/** The bit of a donkey road, above those of the six directions. */
+const DONKEY_BIT = 1 << 6;
 
 /** Ticks for one step on level ground or downhill. */
 const STEP_TICKS = 20;
@@ -284,7 +288,7 @@ export function roadsAt(
             steps.push(direction);
             at = neighbour(map.size, at, direction);
             // Of the two ways out of a middle, the one it did not come from.
-            const onward = roads[at] & ~bit(opposite(direction));
+            const onward = roads[at] & ~bit(opposite(direction)) & ~DONKEY_BIT;
             direction = 32 - Math.clz32(onward);
         } while (flags[at] === -1);
 
@@ -292,6 +296,27 @@ export function roadsAt(
     }
 
     return found;
+}
+
+/** Whether this node lies in the middle of a donkey road. */
+export function isDonkeyRoad(roads: Roads, node: number): boolean {
+    return (roads[node] & DONKEY_BIT) !== 0;
+}
+
+/** Makes the road along these nodes a donkey road, or a road like others. */
+export function withDonkeyRoad(
+    roads: Roads,
+    nodes: number[],
+    isOne: boolean,
+): Roads {
+    const changed = roads.slice();
+
+    for (const node of nodes.slice(1, -1)) {
+        changed[node] &= ~DONKEY_BIT;
+        changed[node] |= isOne ? DONKEY_BIT : 0;
+    }
+
+    return changed;
 }
 
 /** Every node on the way, with the first and the last one. */
@@ -338,7 +363,7 @@ export function withoutRoadsAt(network: Network, node: number): Roads {
     );
 }
 
-/** Adds what is not there, and takes away what is. */
+/** Adds what is not there, and takes away what is. No new road has a donkey. */
 function toggled(
     size: MapSize,
     roads: Roads,
@@ -349,9 +374,12 @@ function toggled(
     let node = start;
 
     for (const direction of steps) {
+        const next = neighbour(size, node, direction);
         changed[node] ^= bit(direction);
-        node = neighbour(size, node, direction);
-        changed[node] ^= bit(opposite(direction));
+        changed[node] &= ~DONKEY_BIT;
+        changed[next] ^= bit(opposite(direction));
+        changed[next] &= ~DONKEY_BIT;
+        node = next;
     }
 
     return changed;

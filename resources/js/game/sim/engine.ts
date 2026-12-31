@@ -1,5 +1,5 @@
 import { adaptTraffic, order, runTraffic } from './carriers';
-import type { Carrier, Order, WaitingGood } from './carriers';
+import type { Carrier, Order, Shift, WaitingGood } from './carriers';
 import { GOODS, KINDS, startingStock } from './goods';
 import type { Kind, Stock } from './goods';
 import { flagOf, roomRefusal } from './headquarters';
@@ -82,6 +82,8 @@ export interface Game {
     orders: Order[][];
     /** Everyone on the roads. New at every change, like the two that follow. */
     carriers: Carrier[];
+    /** The work on each road that is no donkey road, by its middle. */
+    shifts: Map<number, Shift>;
     /** What lies at flags. */
     goods: WaitingGood[];
     /** How many of each of `KINDS` have reached the flags of each player. */
@@ -135,6 +137,7 @@ export function createGame(seed: number, map: GameMap): Game {
         stocks: map.starts.map(startingStock),
         orders: map.starts.map(() => []),
         carriers: [],
+        shifts: new Map(),
         goods: [],
         delivered: map.starts.map(() => new Int32Array(KINDS.length)),
         map,
@@ -380,7 +383,7 @@ function turnWind({ rng, wind }: Game): void {
 /** A 32-bit fingerprint (FNV-1a) of the whole state, waiting commands included. */
 export function hash(game: Game): number {
     const { tick, rng, wind, marks, flags, roads, stocks, queue, map } = game;
-    const { orders, carriers, goods, delivered } = game;
+    const { orders, carriers, shifts, goods, delivered } = game;
     let result = 0x811c9dc5;
 
     const addByte = (byte: number) => {
@@ -416,6 +419,7 @@ export function hash(game: Game): number {
     add(carriers.length);
 
     for (const {
+        kind,
         player,
         road,
         from,
@@ -425,9 +429,18 @@ export function hash(game: Game): number {
         load,
         goal,
     } of carriers) {
-        [player, road, from, to, start, ticks, goal].forEach(add);
+        [kind, player, road, from, to, start, ticks, goal].forEach(add);
         add(load?.kind ?? -1);
         add(load?.target ?? -1);
+    }
+
+    add(shifts.size);
+
+    for (const [road, { ticks, worked, each }] of [...shifts].sort(
+        ([a], [b]) => a - b,
+    )) {
+        [road, ticks, worked].forEach(add);
+        each.forEach(addByte);
     }
 
     add(queue.length);

@@ -93,8 +93,10 @@ const WHY_NO_ROAD: Record<RuleRefusal, string> = {
     'flag is not here': 'The flag where the road starts is gone',
 };
 
-/** What a road without a working carrier says. */
-const NO_CARRIER = {
+/** What a road says, unless its carrier does all its work alone. */
+const ROAD_SAYS = {
+    busy: 'Busy',
+    helped: 'Busy, a donkey helps',
     waiting: 'Waiting for a carrier',
     unreachable:
         'No carrier can reach this road. Connect it to the headquarters.',
@@ -649,7 +651,7 @@ function SpotActions({
         : flagRefusal(network, PLAYER, node);
     const isRoad = roadOwner(network, node) === PLAYER;
     const staff = isRoad ? staffing(network, carriers, node) : 'staffed';
-    const missing = staff === 'staffed' ? null : NO_CARRIER[staff];
+    const says = staff === 'staffed' ? null : ROAD_SAYS[staff];
 
     return (
         <>
@@ -692,10 +694,10 @@ function SpotActions({
             <p
                 role="status"
                 className={
-                    !refused && missing ? cn(OVER, 'pointer-events-none') : SAYS
+                    !refused && says ? cn(OVER, 'pointer-events-none') : SAYS
                 }
             >
-                {refused ?? missing ?? (reason && WHY_NOT[reason])}
+                {refused ?? says ?? (reason && WHY_NOT[reason])}
             </p>
         </>
     );

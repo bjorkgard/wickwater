@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import type { Mesh } from 'three';
 import { Ground } from '../../resources/js/game/render/ground';
 import { createGame } from '../../resources/js/game/sim/engine';
-import { GOODS, PEOPLE } from '../../resources/js/game/sim/goods';
+import { GOODS, KINDS, PEOPLE } from '../../resources/js/game/sim/goods';
 import { flagOf } from '../../resources/js/game/sim/headquarters';
 import { testValley } from '../../resources/js/game/sim/test-valley';
 import {
@@ -346,106 +346,139 @@ test('a road from the headquarters brings goods to a flag', async ({
     await patiently(fact('Delivered')).toHaveText('2');
     await patiently(goods.locator('option:checked')).toHaveText('logs (23)');
     expect(await size()).toEqual(before);
+
+    // Ordered in a pause they all wait at once, so the road gets busy. Then its
+    // donkey stays, whatever comes.
+    await button('Pause').click();
+
+    for (let i = 0; i < 8; i++) {
+        await button('Send here').click();
+    }
+
+    await button('Top speed').click();
+    await patiently(fact('Delivered')).toHaveText('10');
+    // Now the second flag is in the middle of the picture. The road starts 4 m
+    // behind it, so the click goes 1 m past the pole. The picture is 48 m high.
+    await page
+        .getByRole('button', { name: 'Build a road from flag 2 of 2' })
+        .focus();
+    // Without focus that button no longer covers the picture.
+    await page.locator('canvas').focus();
+    await frames(page, 3);
+    const { x, y, width, height } = await size();
+    const meter = height / 48;
+    await page.mouse.click(x + width / 2 - meter, y + height / 2 - 0.9 * meter);
+    await patiently(
+        page.getByRole('group', { name: 'Picked spot' }),
+    ).toContainText('Busy, a donkey helps');
+    expect(await size()).toEqual(before);
 });
 
-test('a carrier and the goods at a flag are drawn', async ({ page }) => {
-    const server = await serveModules();
+for (const who of ['helper', 'donkey'] as const) {
+    test(`a ${who} and the goods at a flag are drawn`, async ({ page }) => {
+        const server = await serveModules();
 
-    try {
-        await openWorkbench(page, server, 128);
-        const map = testValley(128);
-        const flag = flagOf(128, map.starts[0]);
-        const { x, y, z } = new Ground(map).position(flag);
-        const picture = async (isBusy: boolean) => {
-            await page.evaluate(
-                ({ x, y, z, flag, isBusy }) => {
-                    const { view } = window.workbench;
-                    window.workbench.fly = ({ target, eye }) => {
-                        target.set(x, y + 1, z);
-                        eye.position.set(x, y + 4, z + 12);
-                    };
-                    view.setTraffic({
-                        tick: isBusy ? 1 : 2,
-                        carriers: isBusy
-                            ? [
-                                  {
+        try {
+            await openWorkbench(page, server, 128);
+            const map = testValley(128);
+            const flag = flagOf(128, map.starts[0]);
+            const { x, y, z } = new Ground(map).position(flag);
+            const picture = async (isBusy: boolean, kind: number) => {
+                await page.evaluate(
+                    ({ x, y, z, flag, isBusy, kind }) => {
+                        const { view } = window.workbench;
+                        window.workbench.fly = ({ target, eye }) => {
+                            target.set(x, y + 1, z);
+                            eye.position.set(x, y + 4, z + 12);
+                        };
+                        view.setTraffic({
+                            tick: isBusy ? 1 : 2,
+                            carriers: isBusy
+                                ? [
+                                      {
+                                          kind,
+                                          player: 0,
+                                          road: flag + 2,
+                                          from: flag + 1,
+                                          to: flag + 1,
+                                          start: 0,
+                                          ticks: 0,
+                                          load: { kind: 1, target: flag },
+                                          goal: flag,
+                                      },
+                                  ]
+                                : [],
+                            goods: isBusy
+                                ? [0, 1, 2, 3].map((since) => ({
                                       player: 0,
-                                      road: flag + 2,
-                                      from: flag + 1,
-                                      to: flag + 1,
-                                      start: 0,
-                                      ticks: 0,
-                                      load: { kind: 1, target: flag },
-                                      goal: flag,
-                                  },
-                              ]
-                            : [],
-                        goods: isBusy
-                            ? [0, 1, 2, 3].map((since) => ({
-                                  player: 0,
-                                  kind: 2,
-                                  target: flag,
-                                  at: flag,
-                                  since,
-                                  road: -1,
-                              }))
-                            : [],
-                        flags: new Int8Array(128 * 128).fill(-1),
-                        roads: new Uint8Array(128 * 128),
+                                      kind: 2,
+                                      target: flag,
+                                      at: flag,
+                                      since,
+                                      road: -1,
+                                  }))
+                                : [],
+                            flags: new Int8Array(128 * 128).fill(-1),
+                            roads: new Uint8Array(128 * 128),
+                        });
+                    },
+                    { x, y, z, flag, isBusy, kind },
+                );
+                await frames(page, 4);
+
+                return (await page.locator('canvas').screenshot()).toString(
+                    'base64',
+                );
+            };
+            const kind = KINDS.indexOf(who);
+            const pictures = [
+                await picture(true, kind),
+                await picture(false, kind),
+            ];
+            const seen = await page.evaluate(
+                (places) => {
+                    const { eye } = window.workbench.camera;
+
+                    return places.map((at) => {
+                        const { x, y } = eye.position
+                            .clone()
+                            .fromArray(at)
+                            .project(eye);
+
+                        return [
+                            Math.round(((x + 1) / 2) * innerWidth),
+                            Math.round(((1 - y) / 2) * innerHeight),
+                        ];
                     });
                 },
-                { x, y, z, flag, isBusy },
+                // The chest of a man or the load of a donkey, and a good.
+                [
+                    [x + 4, y + 1.2, z],
+                    [x + 0.31, y + 0.2, z + 0.74],
+                    [x - 5, y + 0.5, z],
+                ],
             );
-            await frames(page, 4);
+            const changed = [];
 
-            return (await page.locator('canvas').screenshot()).toString(
-                'base64',
-            );
-        };
-        const pictures = [await picture(true), await picture(false)];
-        const seen = await page.evaluate(
-            (places) => {
-                const { eye } = window.workbench.camera;
+            for (const [left, top] of seen) {
+                changed.push(
+                    await page.evaluate(changedPixels, {
+                        pictures,
+                        left: left - 8,
+                        top: top - 8,
+                        side: 16,
+                    }),
+                );
+            }
 
-                return places.map((at) => {
-                    const { x, y } = eye.position
-                        .clone()
-                        .fromArray(at)
-                        .project(eye);
-
-                    return [
-                        Math.round(((x + 1) / 2) * innerWidth),
-                        Math.round(((1 - y) / 2) * innerHeight),
-                    ];
-                });
-            },
-            // The chest of the carrier, and a good to the south-east.
-            [
-                [x + 4, y + 1.2, z],
-                [x + 0.31, y + 0.2, z + 0.74],
-                [x - 5, y + 0.5, z],
-            ],
-        );
-        const changed = [];
-
-        for (const [left, top] of seen) {
-            changed.push(
-                await page.evaluate(changedPixels, {
-                    pictures,
-                    left: left - 8,
-                    top: top - 8,
-                    side: 16,
-                }),
-            );
+            expect(changed[0]).toBeGreaterThan(100);
+            expect(changed[1]).toBeGreaterThan(100);
+            expect(changed[2]).toBeLessThan(20);
+        } finally {
+            await server.close();
         }
-
-        expect(changed[0]).toBeGreaterThan(100);
-        expect(changed[1]).toBeGreaterThan(100);
-        expect(changed[2]).toBeLessThan(20);
-    } finally {
-        await server.close();
-    }
-});
+    });
+}
 
 test('the stock is read in a table that does not move the picture', async ({
     page,
@@ -1020,7 +1053,7 @@ test('leaving a map frees all graphics memory', async ({ page }) => {
         // The sample map has everything the valley has, and more.
         await openWorkbench(page, server, 128, 'grounds');
         const { before, after, isContextLost } = await page.evaluate(
-            async () => {
+            async (donkey) => {
                 const bench = window.workbench;
 
                 while (bench.view.stats.frames < 3) {
@@ -1031,19 +1064,20 @@ test('leaving a map frees all graphics memory', async ({ page }) => {
                 const flags = new Int8Array(128 * 128).fill(-1);
                 flags.set([0, -1, 1, -1, 2, -1, 3], 5000);
                 bench.view.setFlags(flags);
-                // A road between the first two, and both kinds of preview.
+                // A donkey road between the first two, and both kinds of preview.
                 const roads = new Uint8Array(128 * 128);
-                roads.set([0b1, 0b1001, 0b1000], 5000);
+                roads.set([0b1, 0b1001001, 0b1000], 5000);
                 bench.view.setRoads(flags, roads);
                 bench.view.setPreview({ start: 5000, steps: [6, 1, 1] });
                 await new Promise(requestAnimationFrame);
                 bench.view.setPreview({ node: 5100 });
-                // Someone with a load, and more goods than a flag has room for.
+                // A donkey with a load, and more goods than a flag has room for.
                 const good = { kind: 1, target: 5000 };
                 bench.view.setTraffic({
                     tick: 0,
                     carriers: [
                         {
+                            kind: donkey,
                             player: 0,
                             road: 5001,
                             from: 5001,
@@ -1078,6 +1112,7 @@ test('leaving a map frees all graphics memory', async ({ page }) => {
                     isContextLost: context.isContextLost(),
                 };
             },
+            KINDS.indexOf('donkey'),
         );
 
         // Browsers allow only a few contexts at a time, so it is given back.

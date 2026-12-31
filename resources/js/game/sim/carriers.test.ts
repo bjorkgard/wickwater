@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { FLAG_ROOM, staffing } from './carriers';
+import { DONKEY, FLAG_ROOM, staffing } from './carriers';
 import { changeStock, createGame, enqueue, hash, step } from './engine';
 import type { Command, CommandRefused, Game } from './engine';
 import { KINDS } from './goods';
@@ -7,7 +7,7 @@ import type { Kind } from './goods';
 import { RESOURCE } from './map';
 import type { GameMap } from './map';
 import { STEEPEST } from './headquarters';
-import { walkingTicks } from './roads';
+import { isDonkeyRoad, walkingTicks } from './roads';
 import { countAll, meadow } from './testing';
 
 const SIZE = 128;
@@ -21,6 +21,7 @@ const START_2 = at(90, 60);
 const HOME_2 = at(91, 60);
 
 const HELPERS = 52;
+const DONKEYS = 8;
 const EAST = 1;
 const WEST = 4;
 
@@ -106,7 +107,43 @@ class Play {
 
     /** The carrier of the road with this node in its middle. */
     carrier(middle: number) {
-        return this.game.carriers.find(({ road }) => road === middle);
+        return this.game.carriers.find(
+            ({ road, kind }) => road === middle && kind !== DONKEY,
+        );
+    }
+
+    /** The donkey of that road. */
+    donkey(middle: number) {
+        return this.game.carriers.find(
+            ({ road, kind }) => road === middle && kind === DONKEY,
+        );
+    }
+
+    isDonkeyRoad(node: number): boolean {
+        return isDonkeyRoad(this.game.roads, node);
+    }
+
+    /** Lets the headquarters have orders for this flag that never end. */
+    flood(target: number, count = 2000): this {
+        return this.set((game) => {
+            changeStock(game, 0, 'boards', count);
+            game.orders = game.orders.with(
+                0,
+                Array.from({ length: count }, () => ({
+                    kind: kind('boards'),
+                    target,
+                    road: -1,
+                })),
+            );
+        }).again();
+    }
+
+    /** Makes all goods choose and all roads call, by a flag far away. */
+    again(): this {
+        const far = at(40, 40);
+        const type = this.game.flags[far] === -1 ? 'flag' : 'unflag';
+
+        return this.give(type, far).run(1);
     }
 }
 
@@ -331,7 +368,9 @@ describe('a full flag', () => {
             .run(1)
             .road(BETWEEN, ...Array<number>(12).fill(EAST))
             .run(500)
-            .send(END, 'boards', 12);
+            .send(END, 'boards', 12)
+            // A donkey would keep the flag from filling up.
+            .set((game) => changeStock(game, 0, 'donkey', -DONKEYS));
 
         return play.until(() => {
             const { from, to, load } = play.carrier(HOME + 1)!;
@@ -1110,6 +1149,583 @@ describe('a ring of full flags', () => {
     });
 });
 
+/** One road of six steps to the east, which its carrier has reached. */
+describe('a busy road', () => {
+    const middle = HOME + 3;
+    const target = HOME + 6;
+    const long = Array<number>(6).fill(EAST);
+    const built = () => new Play().road(HOME, ...long).run(1);
+
+    /** Sends the carrier, who rests, on a walk of so many ticks. */
+    const work = (play: Play, ticks: number, road = middle) =>
+        play.set((game) => {
+            game.carriers = game.carriers.map((carrier) =>
+                carrier.road === road
+                    ? {
+                          ...carrier,
+                          from: road - 1,
+                          to: road,
+                          start: game.tick + 1,
+                          ticks,
+                          goal: HOME,
+                      }
+                    : carrier,
+            );
+        });
+
+    it.each([
+        [480, false],
+        [481, true],
+    ])('that works %i of 600 ticks asks for a donkey: %s', (ticks, asks) => {
+        const play = work(built().run(1000), ticks).run(ticks - 1);
+        expect(play.isDonkeyRoad(middle)).toBe(false);
+        play.run(1);
+        expect(play.isDonkeyRoad(middle)).toBe(asks);
+        expect(play.stock('donkey')).toBe(asks ? DONKEYS - 1 : DONKEYS);
+        play.run(700);
+        expect(play.isDonkeyRoad(middle)).toBe(asks);
+        expect(play.stock('donkey')).toBe(asks ? DONKEYS - 1 : DONKEYS);
+    });
+
+    it('counts work in several parts, and forgets what is older than 600 ticks', () => {
+        const play = built().run(1000);
+
+        // 240 of every 340 ticks: at most 480 of any 600 in a row.
+        for (let i = 0; i < 6; i++) {
+            work(play, 240).run(340);
+        }
+
+        expect(play.isDonkeyRoad(middle)).toBe(false);
+        // 240 of every 280 ticks.
+        work(play, 240).run(280);
+        work(play, 240).run(280);
+        expect(play.isDonkeyRoad(middle)).toBe(false);
+        work(play, 240).run(1);
+        expect(play.isDonkeyRoad(middle)).toBe(true);
+    });
+
+    it('counts waiting with a load as work, and resting not', () => {
+        const wait = (load: { kind: number; target: number } | null) =>
+            built()
+                .run(1000)
+                .set((game) => {
+                    // The flag is full, and nobody takes anything away.
+                    game.goods = Array.from({ length: FLAG_ROOM }, () => ({
+                        player: 0,
+                        kind: 1,
+                        target: HOME,
+                        at: target,
+                        since: 0,
+                        road: -1,
+                    }));
+                    game.carriers = game.carriers.map((carrier) => ({
+                        ...carrier,
+                        from: load ? target : middle,
+                        to: load ? target : middle,
+                        start: load ? game.tick : 0,
+                        ticks: load ? 481 : 0,
+                        load,
+                        goal: load ? target : -1,
+                    }));
+                })
+                .run(481)
+                .isDonkeyRoad(middle);
+
+        expect(wait({ kind: 1, target: HOME + 20 })).toBe(true);
+        expect(wait(null)).toBe(false);
+    });
+
+    it('counts the way back to the middle as work', () => {
+        const play = built().run(1000);
+        const { tick } = play.game;
+
+        // One good at a time, so each round ends with that way: 60 of 240 ticks.
+        while (play.game.tick < tick + 730) {
+            const { from, to } = play.carrier(middle)!;
+
+            if (from === to && play.lying(HOME).length === 0) {
+                play.send(target);
+            }
+
+            play.run(1);
+        }
+
+        expect(play.delivered()).toBe(3);
+        expect(play.isDonkeyRoad(middle)).toBe(true);
+    });
+
+    it('is judged when its carrier has been on it for 600 ticks, not before', () => {
+        const play = built().flood(target);
+        play.until(() => play.carrier(middle)!.from === HOME);
+        const { tick } = play.game;
+        play.run(598);
+        expect(play.isDonkeyRoad(middle)).toBe(false);
+        expect(staffing(play.game, play.game.carriers, middle)).toBe('staffed');
+        play.run(1);
+        expect(play.isDonkeyRoad(middle)).toBe(true);
+        // With the tick in which he stepped onto it.
+        expect(play.game.tick - tick + 1).toBe(600);
+    });
+
+    it('says that it is busy, and then that a donkey helps', () => {
+        const play = work(built().run(1000), 481);
+        const said: string[] = [];
+        play.run(560, () =>
+            said.push(staffing(play.game, play.game.carriers, middle)),
+        );
+
+        // The donkey is on the road when it has made the step from the door.
+        expect(said.indexOf('busy')).toBe(480);
+        expect(said.indexOf('helped')).toBe(500);
+        expect(new Set(said.slice(500))).toEqual(new Set(['helped']));
+    });
+
+    it('is marked along its whole length, but not at its flags', () => {
+        const play = work(built().road(HOME, WEST, WEST).run(1000), 481);
+        play.run(481);
+        const marked = [-2, -1, 0, 1, 2, 3, 4, 5, 6].filter((i) =>
+            play.isDonkeyRoad(HOME + i),
+        );
+        expect(marked).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    it('keeps its donkey when it is quiet', () => {
+        const play = work(built().run(1000), 481).run(5000);
+        const donkey = {
+            player: 0,
+            road: middle,
+            from: middle,
+            to: middle,
+            load: null,
+        };
+
+        expect(play.isDonkeyRoad(middle)).toBe(true);
+        expect(play.donkey(middle)).toMatchObject(donkey);
+        expect(play.stock('donkey')).toBe(DONKEYS - 1);
+        const { carriers } = play.game;
+        play.run(100);
+        // Nothing happens, so the page hears nothing.
+        expect(play.game.carriers).toBe(carriers);
+    });
+
+    it('gets its donkey along other roads, and none before the donkey is there', () => {
+        const north = [6, 6, 6, 6];
+        const play = built().road(target, ...north);
+        const side = at(59, 67);
+        const seen: number[] = [];
+        work(play.run(1000), 481, side).run(481);
+        expect(play.donkey(side)).toMatchObject({ from: START, to: HOME });
+        play.run(300, () => {
+            const { to } = play.donkey(side)!;
+
+            if (seen.at(-1) !== to) {
+                seen.push(to);
+            }
+        });
+
+        expect(seen).toEqual([
+            ...Array.from({ length: 7 }, (_, i) => HOME + i),
+            at(60, 67),
+            side,
+        ]);
+    });
+
+    it.each([2, 6, 11])(
+        'of %i steps delivers at least 1.7 times as much with its donkey',
+        (length) => {
+            const end = HOME + length;
+            const own = HOME + (length + 1 - ((length + 1) % 2)) / 2;
+            const steps = Array<number>(length).fill(EAST);
+            const play = new Play()
+                .set((game) => changeStock(game, 0, 'donkey', -DONKEYS))
+                .road(HOME, ...steps)
+                .run(1)
+                .flood(end)
+                .run(1000);
+            const deliveredIn = (ticks: number) => {
+                const before = play.delivered();
+                play.run(ticks);
+
+                return play.delivered() - before;
+            };
+            expect(play.isDonkeyRoad(own)).toBe(true);
+            const alone = deliveredIn(6000);
+
+            play.set((game) => changeStock(game, 0, 'donkey', 1)).again();
+            play.until(() => !!play.donkey(own)?.load);
+            const together = deliveredIn(6000);
+
+            expect(alone).toBeGreaterThan(10);
+            expect(together / alone).toBeGreaterThanOrEqual(1.7);
+            expect(play.game.orders[0].length).toBeGreaterThan(0);
+        },
+        60_000,
+    );
+
+    it('keeps its count in the half with its carrier when a flag splits it', () => {
+        const play = work(built().run(1000), 481).run(400);
+        // He walks between the second node and the third.
+        play.give('flag', HOME + 4).run(80);
+        const [own, other] = [HOME + 2, HOME + 5];
+        expect(play.isDonkeyRoad(own)).toBe(false);
+        play.run(1);
+        expect(play.isDonkeyRoad(own)).toBe(true);
+        expect(play.isDonkeyRoad(other)).toBe(false);
+    });
+
+    it('that finds no donkey changes nothing about its carriers', () => {
+        const play = work(built().run(1000), 481)
+            .set((game) => changeStock(game, 0, 'donkey', -DONKEYS))
+            .run(480);
+        const { carriers } = play.game;
+        play.run(1);
+
+        expect(play.isDonkeyRoad(middle)).toBe(true);
+        expect(play.game.carriers).toBe(carriers);
+    });
+
+    it('does not make goods choose again when its donkey comes', () => {
+        const play = built()
+            .road(HOME, 2, 3, ...long, EAST, EAST, 5, 6)
+            .run(1000);
+        const round = play.game.carriers.find(({ road }) => road !== middle)!;
+        work(play, 481)
+            .run(481)
+            .set((game) => {
+                // By hand on the dearer road, whose carrier is far away.
+                game.goods = [0, 1].map((since) => ({
+                    player: 0,
+                    kind: 1,
+                    target,
+                    at: HOME,
+                    since,
+                    road: round.road,
+                }));
+            });
+        play.until(() => play.donkey(middle)!.from === HOME);
+        expect(play.lying(HOME)).toMatchObject([
+            { road: round.road },
+            { road: round.road },
+        ]);
+    });
+
+    it('is as dear as before while its donkey is still coming', () => {
+        // Straight on in 120 ticks, or round through the south in 200.
+        const play = built()
+            .road(HOME, 2, 3, ...long, EAST, EAST, 5, 6)
+            .run(1000);
+        work(play, 481).run(481);
+        expect(play.donkey(middle)).toMatchObject({ from: START });
+        play.send(target, 'stone', 2).run(1);
+
+        expect(play.donkey(middle)).toMatchObject({ from: START });
+        expect(play.refused).toEqual([]);
+        expect(play.lying(HOME)).toMatchObject([
+            { road: middle },
+            { road: middle },
+        ]);
+    });
+});
+
+describe('without donkeys', () => {
+    it('busy roads keep asking, in the order of their middles, and get one that comes home', () => {
+        const [first, second, third] = [HOME + 3, at(63, 61), at(64, 60)];
+        const play = new Play()
+            .set((game) => changeStock(game, 0, 'donkey', 1 - DONKEYS))
+            // The last ones first, so the order of building does not count.
+            .road(HOME, 3, 2, 3, 2, 3, 2)
+            .run(1)
+            .road(HOME, 2, 2, EAST, EAST)
+            .run(1)
+            .road(HOME, EAST, EAST, EAST, EAST, EAST, EAST)
+            .run(1000);
+        expect(play.refused).toEqual([]);
+        const middles = play.game.carriers.map(({ road }) => road);
+        expect(middles).toHaveLength(3);
+        expect(middles[0]).toBe(first);
+        expect(second).toBeLessThan(third);
+
+        // All three get busy in one tick.
+        play.set((game) => {
+            game.carriers = game.carriers.map((carrier) => ({
+                ...carrier,
+                from: carrier.road,
+                to: carrier.road + 1,
+                start: game.tick + 1,
+                ticks: 481,
+                goal: HOME,
+            }));
+        }).run(600);
+        expect(middles.map((node) => play.isDonkeyRoad(node))).toEqual([
+            true,
+            true,
+            true,
+        ]);
+        const helped = () => middles.map((node) => !!play.donkey(node));
+        expect(helped()).toEqual([true, false, false]);
+        expect(play.stock('donkey')).toBe(0);
+        play.run(1000);
+        expect(helped()).toEqual([true, false, false]);
+        expect(staffing(play.game, play.game.carriers, middles[1])).toBe(
+            'busy',
+        );
+
+        // Nothing else changes until the donkey is home.
+        play.give('unroad', middles[0]).run(2);
+        expect(helped()).toEqual([false, false, false]);
+        play.until(() => !!play.donkey(middles[1]));
+        expect(helped()).toEqual([false, true, false]);
+        play.give('unroad', middles[1]);
+        play.until(() => !!play.donkey(middles[2]));
+        expect(play.stock('donkey')).toBe(0);
+    });
+});
+
+/** A road of six steps that never rests, with its donkey. */
+describe('a donkey', () => {
+    const middle = HOME + 3;
+    const target = HOME + 6;
+    const helped = (goods = 2000) => {
+        const play = new Play()
+            .road(HOME, EAST, EAST, EAST, EAST, EAST, EAST)
+            .run(1)
+            .flood(target, goods);
+
+        return play.until(() => !!play.donkey(middle)?.load);
+    };
+    /** Both rest, and nothing is on its way. */
+    const rested = () => {
+        const play = helped(60);
+
+        return play
+            .until(() => play.delivered() === 60)
+            .run(200)
+            .set(() => {});
+    };
+    const lie = (play: Play, ...flags: number[]) =>
+        play.set((game) => {
+            game.goods = flags.map((flag, i) => ({
+                player: 0,
+                kind: i,
+                target: flag === HOME ? target : HOME,
+                at: flag,
+                since: game.tick + i - flags.length,
+                road: middle,
+            }));
+        });
+    const both = (play: Play) => [play.carrier(middle)!, play.donkey(middle)!];
+
+    it('goes for the next good, never for the one the carrier is on his way to', () => {
+        const goTo = (...flags: number[]) =>
+            both(lie(rested(), ...flags).run(1)).map(({ to }) => to - middle);
+
+        expect(goTo(HOME)).toEqual([-1, 0]);
+        expect(goTo(target)).toEqual([1, 0]);
+        expect(goTo(HOME, target)).toEqual([-1, 1]);
+        expect(goTo(target, HOME)).toEqual([1, -1]);
+        expect(goTo(HOME, HOME, target)).toEqual([-1, -1]);
+    });
+
+    it('goes for a good at the flag to which the carrier brings another one', () => {
+        const play = lie(rested(), target);
+        play.set((game) => {
+            game.carriers = both(play).map((one) =>
+                one.kind === DONKEY
+                    ? one
+                    : {
+                          ...one,
+                          to: middle + 1,
+                          start: game.tick,
+                          ticks: 20,
+                          load: { kind: 5, target },
+                          goal: target,
+                      },
+            );
+        }).run(1);
+
+        expect(play.donkey(middle)).toMatchObject({
+            to: middle + 1,
+            goal: target,
+        });
+    });
+
+    it('leaves a good to the carrier who comes for it, also when it is there first', () => {
+        const play = lie(rested(), target);
+        play.set((game) => {
+            // The donkey arrives with a load while he is still on his way.
+            game.carriers = both(play).map((one) => ({
+                ...one,
+                from: one.kind === DONKEY ? target - 1 : middle,
+                to: one.kind === DONKEY ? target : middle + 1,
+                start: game.tick,
+                ticks: one.kind === DONKEY ? 5 : 20,
+                load: one.kind === DONKEY ? { kind: 5, target } : null,
+                goal: target,
+            }));
+        }).run(6);
+
+        expect(play.donkey(middle)).toMatchObject({
+            to: target - 1,
+            load: null,
+        });
+        expect(play.lying(target)).toHaveLength(1);
+        play.until(() => play.carrier(middle)!.load !== null);
+        expect(play.carrier(middle)).toMatchObject({ from: target });
+    });
+
+    it('and its carrier never walk for the same good', () => {
+        const play = helped(60);
+        let walks = 0;
+        play.run(10_000, () => {
+            const free = both(play).filter(
+                (one) => one.road === middle && !one.load && one.goal !== -1,
+            );
+            const wanted = (flag: number) =>
+                play.lying(flag).filter(({ road }) => road === middle).length;
+
+            for (const { goal } of free) {
+                walks++;
+                expect(
+                    free.filter((one) => one.goal === goal).length,
+                ).toBeLessThanOrEqual(wanted(goal));
+            }
+        });
+        expect(walks).toBeGreaterThan(1000);
+        expect(play.delivered()).toBe(60);
+    });
+
+    it('takes its load home when its road is removed, and is in stock again', () => {
+        const play = helped(20).run(30);
+        const { load } = play.donkey(middle)!;
+        expect(load).not.toBeNull();
+        play.give('unroad', middle).run(1);
+
+        expect(
+            play.game.carriers.filter(({ kind }) => kind === DONKEY),
+        ).toMatchObject([{ road: -1, goal: -1, load }]);
+        play.until(() => play.game.carriers.length === 0);
+        expect(play.stock('donkey')).toBe(DONKEYS);
+        expect(play.stock('helper')).toBe(HELPERS);
+        expect(play.stock('boards') + play.delivered()).toBe(44 + 20);
+        expect(play.game.roads.some(Boolean)).toBe(false);
+
+        // A new road in the same place starts from zero.
+        play.road(HOME, EAST, EAST, EAST, EAST, EAST, EAST).run(500);
+        expect(play.isDonkeyRoad(middle)).toBe(false);
+        play.until(() => play.delivered() === 20);
+    });
+
+    it.each(Array.from({ length: 24 }, (_, i) => i * 10))(
+        'stays with the half it is on when a flag splits its road, %i ticks after it took a load',
+        (wait) => {
+            const play = helped().run(wait);
+            const { from, to } = play.donkey(middle)!;
+            // On the new flag it belongs to the first half.
+            const isWest = Math.max(from, to) <= middle;
+            play.give('flag', middle).run(1);
+            const [own, other] = isWest
+                ? [HOME + 2, HOME + 5]
+                : [HOME + 5, HOME + 2];
+
+            // The middle of three steps is the second node from the west.
+            expect(
+                [1, 2, 3, 4, 5].filter((i) => play.isDonkeyRoad(HOME + i)),
+            ).toEqual(isWest ? [1, 2] : [4, 5]);
+            expect(play.donkey(own)).toBeDefined();
+            expect(play.donkey(other)).toBeUndefined();
+            expect(play.stock('donkey')).toBe(DONKEYS - 1);
+            expect(play.carrier(own)).toBeDefined();
+            expect(play.carrier(other)).toBeDefined();
+
+            // The other half starts from zero, and is busy for 600 ticks then.
+            play.run(598);
+            expect(play.isDonkeyRoad(other)).toBe(false);
+            play.until(() => play.isDonkeyRoad(other));
+            const before = play.delivered();
+            play.run(500);
+            expect(play.delivered()).toBeGreaterThan(before);
+        },
+    );
+
+    it.each([
+        [HOME + 2, HOME + 4, HOME + 1],
+        [HOME + 4, HOME + 2, HOME + 5],
+    ])(
+        'that is not there yet goes to the half with the old middle: flag at %i',
+        (cut, own, other) => {
+            const play = new Play()
+                .road(HOME, EAST, EAST, EAST, EAST, EAST, EAST)
+                .run(1)
+                .flood(target)
+                .until((play) => play.isDonkeyRoad(middle));
+            expect(play.donkey(middle)).toMatchObject({ from: START });
+            play.give('flag', cut).run(1);
+
+            expect(play.donkey(own)).toMatchObject({ from: START });
+            expect([own, other].map((node) => play.isDonkeyRoad(node))).toEqual(
+                [true, false],
+            );
+            play.until(() => !!play.donkey(own)?.load);
+        },
+    );
+
+    it('stays with its half when another road ends on its road', () => {
+        const play = helped().until(
+            (play) => play.donkey(middle)!.from > middle,
+        );
+        // From the south, and it places its own flag there.
+        play.road(HOME, 2, 2, EAST, 6, 6).run(1);
+        expect(play.refused).toEqual([]);
+        expect(play.game.flags[middle]).toBe(0);
+        expect(
+            [1, 2, 3, 4, 5].filter((i) => play.isDonkeyRoad(HOME + i)),
+        ).toEqual([4, 5]);
+        expect(play.donkey(HOME + 5)).toBeDefined();
+    });
+
+    it('is not called to a road that no road connects any more', () => {
+        const far = HOME + 5;
+        const play = new Play()
+            .set((game) => changeStock(game, 0, 'donkey', -DONKEYS))
+            .road(HOME, EAST, EAST)
+            .run(1)
+            .road(HOME + 2, EAST, EAST, EAST, EAST, EAST, EAST)
+            .run(1)
+            .flood(HOME + 8)
+            .until((play) => play.isDonkeyRoad(far))
+            .give('unroad', HOME + 1)
+            .run(1)
+            .set((game) => changeStock(game, 0, 'donkey', 1))
+            .again();
+        expect(play.isDonkeyRoad(far)).toBe(true);
+        expect(play.stock('donkey')).toBe(1);
+
+        play.road(HOME, EAST, EAST).run(1);
+        expect(play.donkey(far)).toMatchObject({ from: START });
+    });
+
+    it('is no way without a carrier', () => {
+        const play = helped(20);
+        play.until(() => play.donkey(middle)!.from > middle)
+            .set((game) => {
+                changeStock(game, 0, 'helper', -play.stock('helper'));
+                game.carriers = game.carriers.filter(
+                    ({ kind }) => kind === DONKEY,
+                );
+            })
+            .again();
+        expect(staffing(play.game, play.game.carriers, middle)).toBe('waiting');
+        const { length } = play.game.orders[0];
+        const before = play.delivered();
+        play.run(1000);
+        // It brings what it has, and rests.
+        expect(play.delivered()).toBe(before + 1);
+        expect(play.lying(HOME)).toEqual([]);
+        expect(play.game.orders[0].length).toBeGreaterThanOrEqual(length);
+        expect(play.donkey(middle)).toMatchObject({ from: middle, to: middle });
+    });
+});
+
 describe('two players', () => {
     it('send goods at once, each on roads of their own', () => {
         const play = new Play()
@@ -1199,12 +1815,15 @@ describe('the fingerprint', () => {
             { kind: 1, target: HOME },
             { kind: 2, target: HOME },
             { kind: 2, target: HOME + 9 },
+            // On a donkey.
+            { kind: 1, target: HOME },
         ];
         const walk = (order: number[]) =>
             hash(
                 new Play()
                     .set((game) => {
                         game.carriers = order.map((i) => ({
+                            kind: kind(i === 3 ? 'donkey' : 'helper'),
                             player: 0,
                             road: -1,
                             from: HOME + 9,
@@ -1220,6 +1839,7 @@ describe('the fingerprint', () => {
 
         expect(walk([1, 0, 2])).toBe(walk([0, 1, 2]));
         expect(walk([0, 2, 1])).toBe(walk([0, 1, 2]));
+        expect(walk([3, 0])).toBe(walk([0, 3]));
     });
 
     it('does not tell in which order goods for different roads are listed', () => {
@@ -1247,6 +1867,47 @@ describe('the fingerprint', () => {
         expect(lie([at(62, 61), HOME + 3])).toBe(lie([HOME + 3, at(62, 61)]));
     });
 
+    it('does not tell what a carrier did more than 600 ticks ago', () => {
+        const rest = (goods: number) => {
+            const play = new Play()
+                .road(HOME, EAST, EAST, EAST, EAST)
+                .run(1000)
+                .set((game) => {
+                    game.goods = Array.from({ length: goods }, () => ({
+                        player: 0,
+                        kind: 0,
+                        target: HOME,
+                        at: HOME + 4,
+                        since: 0,
+                        road: HOME + 2,
+                    }));
+                })
+                .run(500);
+            const worked = [...play.game.shifts.values()][0].worked;
+            // What came home is in stock, which is not what this is about.
+            play.set((game) => changeStock(game, 0, 'logs', -goods));
+
+            return { play, worked };
+        };
+        const [busy, quiet] = [rest(2), rest(0)];
+        expect(busy.worked).toBeGreaterThan(quiet.worked);
+        expect(hash(busy.play.game)).not.toBe(hash(quiet.play.game));
+        expect(hash(busy.play.run(600).game)).toBe(
+            hash(quiet.play.run(600).game),
+        );
+    });
+
+    it('does not tell in which order roads were watched', () => {
+        const { game } = new Play()
+            .road(HOME, EAST, EAST)
+            .road(HOME, 3, 3)
+            .run(300);
+        const turned = { ...game, shifts: new Map([...game.shifts].reverse()) };
+
+        expect(game.shifts.size).toBe(2);
+        expect(hash(turned)).toBe(hash(game));
+    });
+
     it('covers everything about carriers, goods, orders and deliveries', () => {
         const play = new Play()
             .road(HOME, ...Array<number>(6).fill(EAST))
@@ -1259,6 +1920,7 @@ describe('the fingerprint', () => {
         const [carrier] = game.carriers;
         const [good] = game.goods;
         const [order] = game.orders[0];
+        const [[road, shift]] = game.shifts;
         const changes: Partial<Game>[] = [
             ...Object.keys(carrier).map((key) => ({
                 carriers: [
@@ -1290,13 +1952,22 @@ describe('the fingerprint', () => {
             })),
             { orders: [[], [order]] },
             { delivered: game.delivered.toReversed() },
+            { shifts: new Map() },
+            { shifts: new Map([[road + 1, shift]]) },
+            ...[
+                { ticks: shift.ticks + 1 },
+                { worked: shift.worked + 1 },
+                { each: shift.each.with(599, 1 - shift.each[599]) },
+            ].map((change) => ({
+                shifts: new Map([[road, { ...shift, ...change }]]),
+            })),
         ];
         const all = new Set([
             hash(game),
             ...changes.map((change) => hash({ ...game, ...change })),
         ]);
 
-        expect(changes).toHaveLength(8 + 2 + 6 + 3 + 2);
+        expect(changes).toHaveLength(9 + 2 + 6 + 3 + 2 + 5);
         expect(all.size).toBe(changes.length + 1);
     });
 });

@@ -1,4 +1,5 @@
 import { expect, it } from 'vite-plus/test';
+import { DONKEY } from './carriers';
 import type { Carrier } from './carriers';
 import { createGame, enqueue, step } from './engine';
 import type { Command, Game } from './engine';
@@ -47,7 +48,11 @@ function roadsFrom(game: Game, flag: number): number[][] {
 
 /** Every flag with a way from this one, without asking the goods or the engine. */
 function reachedFrom(game: Game, from: number): Set<number> {
-    const staffed = new Set(game.carriers.map(({ road }) => road));
+    const staffed = new Set(
+        game.carriers
+            .filter(({ kind }) => kind !== DONKEY)
+            .map(({ road }) => road),
+    );
     const reached = new Set([from]);
 
     for (const flag of reached) {
@@ -75,6 +80,8 @@ class LongGame {
     /** The ticks of all deliveries, and of roads removed under a load. */
     readonly deliveries: number[] = [];
     readonly cuts: number[] = [];
+    /** The ticks in which a donkey carried something along its road. */
+    readonly donkeys: number[] = [];
     private readonly rng;
     readonly start: Record<string, number>[];
     private seq = 0;
@@ -97,6 +104,14 @@ class LongGame {
                 stock.map((count, i) => count + game.delivered[player][i]),
             );
             game.delivered = delivered;
+        }
+
+        if (
+            game.carriers.some(
+                (carrier) => carrier.kind === DONKEY && this.isOnRoad(carrier),
+            )
+        ) {
+            this.donkeys.push(tick);
         }
 
         if (game.tick % 100 === 0) {
@@ -272,6 +287,7 @@ export function testLongGames(...seeds: number[]): void {
                 ticks.filter((tick) => tick >= TICKS - LAST).length;
             expect(late(play.deliveries), play.place()).toBeGreaterThan(0);
             expect(late(play.cuts), play.place()).toBeGreaterThan(0);
+            expect(late(play.donkeys), play.place()).toBeGreaterThan(0);
 
             while (
                 game.tick < TICKS + TIME_TO_ARRIVE &&

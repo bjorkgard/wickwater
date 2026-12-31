@@ -24,7 +24,8 @@ export function meadow(size: MapSize, starts: number[]): GameMap {
 
 /**
  * How much of every kind each player has: in stock, at flags, on carriers and
- * delivered. Carriers count as the helpers they were. No tick may change it.
+ * delivered. Carriers count as the helpers and donkeys they were. No tick may
+ * change it.
  */
 export function countAll(game: Game): Record<string, number>[] {
     return game.stocks.map((stock, player) => {
@@ -39,7 +40,7 @@ export function countAll(game: Game): Record<string, number>[] {
                 stock[i] + game.delivered[player][i],
             ),
         );
-        add('helper', own.length);
+        own.forEach((carrier) => add(KINDS[carrier.kind], 1));
 
         for (const { kind } of [
             ...game.goods.filter((good) => good.player === player),

@@ -18,7 +18,7 @@ import {
     PlaneGeometry,
     Quaternion,
     Ray,
-    RedFormat,
+    RGFormat,
     RingGeometry,
     SRGBColorSpace,
     Vector3,
@@ -27,7 +27,13 @@ import {
 import type { BufferGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { neighbour } from '../sim/map';
-import { LONGEST_ROAD, nodesAlong, noFlags, noRoads } from '../sim/roads';
+import {
+    isDonkeyRoad,
+    LONGEST_ROAD,
+    nodesAlong,
+    noFlags,
+    noRoads,
+} from '../sim/roads';
 import type { Flags, Roads } from '../sim/roads';
 import { noise, SPACING } from './ground';
 import type { Ground } from './ground';
@@ -383,6 +389,11 @@ const DOTS = 2;
 /** Meters from the middle of a road where the road picture ends. */
 const ROAD_REACH = 1.5;
 
+/** Meters that a donkey road is wider than others, on each side. */
+const DONKEY_WIDER = 0.3;
+
+const DONKEY_REACH = ROAD_REACH + DONKEY_WIDER;
+
 /** Meters that the round patch at a flag is wider than a road, each way. */
 const PATCH = 0.5;
 
@@ -390,19 +401,23 @@ const PATCH = 0.5;
 const MARGIN = 4;
 
 /** Meters from a node to where its part of a road has ended. */
-const NODE_REACH = SPACING / 2 + ROAD_REACH;
+const NODE_REACH = SPACING / 2 + DONKEY_REACH;
 
 /**
- * Shader lines that tell how many meters a place is from the middle of a road.
- * From `ROAD_REACH` on it is always that.
+ * Shader lines that tell how many meters a place is from the middle of a road
+ * and of a donkey road. From their reach on it is always that. `fromRoad` is for
+ * both, and takes a donkey road as if it was no wider than others.
  */
 export const ROAD_PARS = `uniform sampler2D tRoads; uniform vec4 uRoads;
-float fromRoad(vec2 at){ return (1. - texture2D(tRoads, (at - uRoads.xy) * uRoads.zw).r) * ${ROAD_REACH.toFixed(1)}; }`;
+vec2 fromRoads(vec2 at){ vec2 near = texture2D(tRoads, (at - uRoads.xy) * uRoads.zw).rg; return vec2((1. - near.r) * ${ROAD_REACH.toFixed(1)}, sqrt(1. - near.g) * ${DONKEY_REACH.toFixed(1)}); }
+float fromRoad(vec2 at){ vec2 far = fromRoads(at); return min(far.x, max(0., far.y - ${DONKEY_WIDER.toFixed(1)})); }`;
 
 /**
  * All roads from above, for the shaders of the land and of low plants. Every
- * dot holds how near the middle of a road is. That stays exact between dots,
- * while the road itself would get steps of half a meter.
+ * dot holds how near the middle of a road is, and then that of a donkey road.
+ * That stays exact between dots, while the road itself would get steps of half a
+ * meter. For donkey roads it is the square of the distance, which has no crease
+ * in the middle, or their ruts would wobble.
  */
 export class RoadPicture {
     /** For a shader that has `ROAD_PARS`. */
@@ -421,14 +436,14 @@ export class RoadPicture {
         const { width, depth, map } = ground;
         this.columns = Math.ceil((width + 2 * MARGIN) * DOTS);
         this.rows = Math.ceil((depth + 2 * MARGIN) * DOTS);
-        this.dots = new Uint8Array(this.columns * this.rows);
+        this.dots = new Uint8Array(this.columns * this.rows * 2);
         this.flags = noFlags(map.size);
         this.roads = noRoads(map.size);
         this.picture = new DataTexture(
             this.dots,
             this.columns,
             this.rows,
-            RedFormat,
+            RGFormat,
         );
         this.picture.magFilter = LinearFilter;
         this.picture.minFilter = LinearFilter;
@@ -462,7 +477,25 @@ export class RoadPicture {
             ) {
                 this.paint(node);
             }
+
+            // The half step at a flag looks like the road that it belongs to.
+            if (
+                isDonkeyRoad(roads, node) !== isDonkeyRoad(before.roads, node)
+            ) {
+                this.besideOn(node)
+                    .filter((next) => flags[next] !== -1)
+                    .forEach((flag) => this.paint(flag));
+            }
         }
+    }
+
+    /** Where the roads at this node go next. */
+    private besideOn(node: number): number[] {
+        return [1, 2, 3, 4, 5, 6]
+            .filter((direction) => this.roads[node] & (1 << (direction - 1)))
+            .map((direction) =>
+                neighbour(this.ground.map.size, node, direction),
+            );
     }
 
     /** Paints the square around a node, with all roads that reach into it. */
@@ -497,15 +530,21 @@ export class RoadPicture {
                     x: (i + 0.5) / DOTS - MARGIN,
                     z: (j + 0.5) / DOTS - MARGIN,
                 };
-                const nearest = lines.reduce(
-                    (least, line) => Math.min(least, distanceTo(line, at)),
-                    ROAD_REACH,
-                );
-                this.dots[j * this.columns + i] =
-                    (1 - nearest / ROAD_REACH) * 255;
+                const nearest = (isDonkeys: boolean, reach: number) =>
+                    lines.reduce(
+                        (least, line) =>
+                            line.isDonkeys === isDonkeys
+                                ? Math.min(least, distanceTo(line, at))
+                                : least,
+                        reach,
+                    ) / reach;
+                const dot = (j * this.columns + i) * 2;
+                this.dots[dot] = (1 - nearest(false, ROAD_REACH)) * 255;
+                this.dots[dot + 1] =
+                    (1 - nearest(true, DONKEY_REACH) ** 2) * 255;
             }
 
-            // three.js counts four numbers for every dot, also when it has one.
+            // three.js counts four numbers for every dot, also when it has two.
             this.picture.addUpdateRange(
                 (j * this.columns + left) * 4,
                 (right - left) * 4,
@@ -521,28 +560,26 @@ export class RoadPicture {
             return [];
         }
 
-        const { size } = this.ground.map;
         const here = this.ground.position(node);
-        const others = [1, 2, 3, 4, 5, 6]
-            .filter((direction) => this.roads[node] & (1 << (direction - 1)))
-            .map((direction) =>
-                this.ground.position(neighbour(size, node, direction)),
-            );
+        const others = this.besideOn(node);
 
         if (this.flags[node] === -1) {
-            const points = bend(others[0], here, others[1]);
+            const [before, after] = others.map((n) => this.ground.position(n));
+            const points = bend(before, here, after);
+            const isDonkeys = isDonkeyRoad(this.roads, node);
 
             return points
                 .slice(1)
-                .map((to, i) => ({ from: points[i], to, wider: 0 }));
+                .map((to, i) => ({ from: points[i], to, wider: 0, isDonkeys }));
         }
 
         return [
-            { from: here, to: here, wider: PATCH },
+            { from: here, to: here, wider: PATCH, isDonkeys: false },
             ...others.map((other) => ({
                 from: here,
-                to: between(here, other, 0.5),
+                to: between(here, this.ground.position(other), 0.5),
                 wider: 0,
+                isDonkeys: isDonkeyRoad(this.roads, other),
             })),
         ];
     }
@@ -553,6 +590,8 @@ interface Line {
     to: Spot;
     /** Meters that count as its middle, all around. */
     wider: number;
+    /** It belongs to a donkey road. */
+    isDonkeys: boolean;
 }
 
 function distanceTo({ from, to, wider }: Line, at: Spot): number {

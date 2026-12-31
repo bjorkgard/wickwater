@@ -4,7 +4,14 @@ import { KINDS } from './goods';
 import { flagOf, isConnected, STEEPEST } from './headquarters';
 import { neighbour } from './map';
 import type { GameMap } from './map';
-import { groundRefusal, nodesAlong, roadsAt, walkingTicks } from './roads';
+import {
+    groundRefusal,
+    isDonkeyRoad,
+    nodesAlong,
+    roadsAt,
+    walkingTicks,
+    withDonkeyRoad,
+} from './roads';
 import type { Flags, Network, Roads } from './roads';
 
 /** How many goods lie at a flag before carriers wait to put down more. */
@@ -21,6 +28,17 @@ const QUEUE_TICKS = 40;
 
 /** Ticks that a road costs more while its carrier is still on his way to it. */
 const COMING_TICKS = 1000;
+
+/** So many ticks are looked at to tell whether a road is busy. */
+const WATCHED = 600;
+
+/** A carrier who works more of them than this needs a donkey. */
+const BUSY = 480;
+
+const HELPER = KINDS.indexOf('helper');
+
+/** The `kind` of a donkey among the carriers. */
+export const DONKEY = KINDS.indexOf('donkey');
 
 /** One good that is on its way. */
 export interface Good {
@@ -46,8 +64,13 @@ export interface Order extends Good {
     road: number;
 }
 
-/** Someone who carries goods along one road, or is on his way there or home. */
+/**
+ * Someone who carries goods along one road, or is on his way there or home. A
+ * donkey road has two: a man and a donkey.
+ */
 export interface Carrier {
+    /** What he is in the stock, by its place in `KINDS`: a helper or a donkey. */
+    kind: number;
     player: number;
     /** The node in the middle of his road, or -1 when he goes home. */
     road: number;
@@ -58,12 +81,24 @@ export interface Carrier {
     start: number;
     ticks: number;
     load: Good | null;
-    /** The end of his road where he takes his load, or -1 without one. */
+    /**
+     * The end of his road where he takes his load or goes to fetch one, or -1.
+     */
     goal: number;
 }
 
+/** How much the carrier of a road worked. Donkey roads need no such count. */
+export interface Shift {
+    /** How many ticks he has been on it. No more than `WATCHED` are counted. */
+    ticks: number;
+    /** In how many of the last `WATCHED` ticks he worked. */
+    worked: number;
+    /** 1 for each of them in which he did, at its number modulo `WATCHED`. */
+    each: Uint8Array<ArrayBuffer>;
+}
+
 /** What lies between two flags. */
-interface Road {
+export interface Road {
     player: number;
     /** From one flag to the other, the lower number first. */
     nodes: number[];
@@ -112,7 +147,7 @@ const knownStaff = new WeakMap<Carrier[], Map<number, Carrier>>();
 const knownLand = new WeakMap<GameMap, Map<number, number>[]>();
 
 /** Every road by its middle, the lowest number first. */
-function roadsOf(network: Network): Map<number, Road> {
+export function roadsOf(network: Network): Map<number, Road> {
     const { map, flags, roads } = network;
     const known = knownRoads.get(flags);
 
@@ -329,11 +364,15 @@ function leastTo({ from, least }: Ways, target: number): Map<number, number> {
     return ticks;
 }
 
-/** The carrier of each road that has one. */
+/** The man on each road that has one. A donkey alone makes no way. */
 function staffOf(carriers: Carrier[]): Map<number, Carrier> {
     const known =
         knownStaff.get(carriers) ??
-        new Map(carriers.map((carrier) => [carrier.road, carrier]));
+        new Map(
+            carriers
+                .filter(({ kind }) => kind !== DONKEY)
+                .map((carrier) => [carrier.road, carrier]),
+        );
     knownStaff.set(carriers, known);
 
     return known;
@@ -459,6 +498,7 @@ function compareCarriers(a: Carrier, b: Carrier): number {
     return (
         a.road - b.road ||
         a.player - b.player ||
+        a.kind - b.kind ||
         a.to - b.to ||
         a.from - b.from ||
         a.start - b.start ||
@@ -495,7 +535,9 @@ export function adaptTraffic(game: Game, before: Network): void {
             ? good
             : { ...good, target: homeFlag(game, player) };
 
-    game.carriers = game.carriers.map((carrier): Carrier => {
+    const shifts: Game['shifts'] = new Map();
+
+    const carriers = game.carriers.map((carrier): Carrier => {
         const { player, from, to } = carrier;
         const load = carrier.load && aimed(player, carrier.load);
         const was = old.get(carrier.road)?.nodes ?? [];
@@ -516,14 +558,25 @@ export function adaptTraffic(game: Game, before: Network): void {
             return { ...carrier, load, road: -1, goal: -1 };
         }
 
-        // At a new flag he hands over what he meant to take further.
-        const goal =
-            !load || ends.includes(carrier.goal)
-                ? carrier.goal
-                : ends.find((end) => before.flags[end] === -1)!;
+        const shift = game.shifts.get(carrier.road);
+
+        if (shift && carrier.kind !== DONKEY) {
+            shifts.set(own.middle, shift);
+        }
+
+        // At a new flag he hands over what he meant to take further. What he
+        // meant to fetch is looked for again.
+        const goal = ends.includes(carrier.goal)
+            ? carrier.goal
+            : load
+              ? ends.find((end) => before.flags[end] === -1)!
+              : -1;
 
         return { ...carrier, load, road: own.middle, goal };
     });
+    game.carriers = carriers.sort(compareCarriers);
+    game.shifts = shifts;
+    cutDonkeyRoad(game, before);
 
     const lost = game.goods.filter(({ at }) => flags[at] === -1);
     game.goods = game.goods
@@ -534,7 +587,10 @@ export function adaptTraffic(game: Game, before: Network): void {
         orders.filter(({ target }) => flags[target] === player),
     );
     lost.forEach((good) => takeIn(game, good.player, good));
-    map.starts.forEach((_, player) => callCarriers(game, player));
+    map.starts.forEach((_, player) => {
+        callCarriers(game, player);
+        chooseAgain(game, player);
+    });
 }
 
 function endsOf({ nodes }: Road): number[] {
@@ -542,28 +598,68 @@ function endsOf({ nodes }: Road): number[] {
 }
 
 /**
- * Every road without a carrier that can be reached by roads calls a helper, as
- * long as there are any. Then all goods choose their next road again.
+ * A donkey road that a new flag has cut in two goes on as one half: that of its
+ * donkey, or else the one with the old middle.
+ */
+function cutDonkeyRoad(game: Game, before: Network): void {
+    const { flags, carriers } = game;
+    const cut = flags.findIndex(
+        (player, node) => player !== -1 && isDonkeyRoad(before.roads, node),
+    );
+    const was = [...roadsOf(before).values()].find(({ nodes }) =>
+        nodes.includes(cut),
+    );
+
+    if (!was) {
+        return;
+    }
+
+    const halves = [...roadsOf(game).values()].filter(({ middle }) =>
+        was.nodes.includes(middle),
+    );
+    const own =
+        halves.find(({ middle }) =>
+            carriers.some((c) => c.kind === DONKEY && c.road === middle),
+        ) ?? halves.find(({ nodes }) => nodes.includes(was.middle))!;
+    markRoad(game, was, false);
+    markRoad(game, own, true);
+}
+
+function markRoad(game: Game, { nodes }: Road, isDonkeys: boolean): void {
+    const list = roadsOf(game);
+    game.roads = withDonkeyRoad(game.roads, nodes, isDonkeys);
+    // The roads are the same, so all that is known about them stays.
+    knownRoads.set(game.flags, { roads: game.roads, list });
+}
+
+/**
+ * Every road that can be reached by roads calls who it needs, as long as there
+ * are any: a helper, and a donkey when it is a donkey road.
  */
 function callCarriers(game: Game, player: number): void {
     const { map } = game;
     const start = map.starts[player];
     const home = homeFlag(game, player);
     const reached = reachedBy(game, player);
-    const staffed = new Set(game.carriers.map(({ road }) => road));
+    const called: Carrier[] = [];
 
-    for (const { middle } of roadsOfPlayer(game, player)) {
-        if (
-            staffed.has(middle) ||
-            !reached.has(middle) ||
-            !changeStock(game, player, 'helper', -1)
-        ) {
-            continue;
-        }
+    for (const kind of [HELPER, DONKEY]) {
+        const staffed = new Set(
+            game.carriers.filter((c) => c.kind === kind).map((c) => c.road),
+        );
 
-        game.carriers = [
-            ...game.carriers,
-            {
+        for (const { middle } of roadsOfPlayer(game, player)) {
+            if (
+                staffed.has(middle) ||
+                (kind === DONKEY && !isDonkeyRoad(game.roads, middle)) ||
+                !reached.has(middle) ||
+                !changeStock(game, player, KINDS[kind], -1)
+            ) {
+                continue;
+            }
+
+            called.push({
+                kind,
                 player,
                 road: middle,
                 from: start,
@@ -572,13 +668,13 @@ function callCarriers(game: Game, player: number): void {
                 ticks: walkingTicks(map, start, home),
                 load: null,
                 goal: -1,
-            },
-        ];
+            });
+        }
     }
 
-    game.carriers = game.carriers.toSorted(compareCarriers);
-
-    chooseAgain(game, player);
+    if (called.length > 0) {
+        game.carriers = [...game.carriers, ...called].sort(compareCarriers);
+    }
 }
 
 /** One good after the other, so each knows what those before it have chosen. */
@@ -628,14 +724,20 @@ export function staffing(
     network: Network,
     carriers: Carrier[],
     node: number,
-): 'staffed' | 'waiting' | 'unreachable' {
+): 'staffed' | 'busy' | 'helped' | 'waiting' | 'unreachable' {
     const own = [...roadsOf(network).values()].find((road) =>
         road.nodes.includes(node),
     )!;
-    const carrier = carriers.find(({ road }) => road === own.middle);
+    const [carrier, donkey] = [HELPER, DONKEY].map((kind) =>
+        carriers.find((c) => c.road === own.middle && c.kind === kind),
+    );
 
     if (carrier && !isComing(own, carrier)) {
-        return 'staffed';
+        if (!isDonkeyRoad(network.roads, node)) {
+            return 'staffed';
+        }
+
+        return donkey && !isComing(own, donkey) ? 'helped' : 'busy';
     }
 
     return carrier || reachedBy(network, own.player).has(node)
@@ -650,11 +752,55 @@ export function runTraffic(game: Game): void {
         moveCarriers(game);
     }
 
+    watchCarriers(game);
+
     for (let player = 0; player < game.orders.length; player++) {
         if (game.orders[player].length > 0) {
             sendOut(game, player);
         }
     }
+}
+
+/** Counts who works in this tick. A road that is too busy gets a donkey. */
+function watchCarriers(game: Game): void {
+    const { shifts } = game;
+    const asking = new Set<number>();
+
+    for (const carrier of game.carriers) {
+        const { kind, player, road, from, to, load, goal } = carrier;
+
+        if (road === -1 || kind === DONKEY || isDonkeyRoad(game.roads, road)) {
+            continue;
+        }
+
+        let shift = shifts.get(road);
+
+        if (!shift) {
+            if (!roadsOf(game).get(road)!.nodes.includes(from)) {
+                continue;
+            }
+
+            shift = { ticks: 0, worked: 0, each: new Uint8Array(WATCHED) };
+            shifts.set(road, shift);
+        }
+
+        // His first way to the middle is no work, or a long road would get a
+        // donkey that nobody needs. Every way back comes after some work.
+        const isBack = from !== to && shift.worked > 0;
+        const works = load || goal !== -1 || isBack ? 1 : 0;
+        const place = game.tick % WATCHED;
+        shift.ticks = Math.min(shift.ticks + 1, WATCHED);
+        shift.worked += works - shift.each[place];
+        shift.each[place] = works;
+
+        if (shift.ticks === WATCHED && shift.worked > BUSY) {
+            shifts.delete(road);
+            markRoad(game, roadsOf(game).get(road)!, true);
+            asking.add(player);
+        }
+    }
+
+    asking.forEach((player) => callCarriers(game, player));
 }
 
 /** Whether a carrier has arrived, or something may have ended his waiting. */
@@ -674,8 +820,12 @@ function moveCarriers(game: Game): void {
     const changed = new Set<number>();
     let hasChanged = false;
 
-    for (const carrier of game.carriers) {
-        const next = isDue(game, carrier) ? act(game, carrier) : carrier;
+    for (const [i, carrier] of game.carriers.entries()) {
+        // The two of one road follow each other in the list.
+        const other = [carriers.at(-1), game.carriers[i + 1]].find(
+            (one) => one && carrier.road !== -1 && one.road === carrier.road,
+        );
+        const next = isDue(game, carrier) ? act(game, carrier, other) : carrier;
         hasChanged ||= next !== carrier;
 
         if (next) {
@@ -684,7 +834,13 @@ function moveCarriers(game: Game): void {
 
         const own = roadsOf(game).get(carrier.road);
 
-        if (!next || (own && isComing(own, carrier) && !isComing(own, next))) {
+        if (
+            !next ||
+            (own &&
+                carrier.kind !== DONKEY &&
+                isComing(own, carrier) &&
+                !isComing(own, next))
+        ) {
             changed.add(carrier.player);
         }
     }
@@ -692,12 +848,18 @@ function moveCarriers(game: Game): void {
     if (hasChanged) {
         game.carriers = carriers.sort(compareCarriers);
         // A road may have waited for a helper, and goods for its carrier.
-        changed.forEach((player) => callCarriers(game, player));
+        changed.forEach((player) => {
+            callCarriers(game, player);
+            chooseAgain(game, player);
+        });
     }
 }
 
-/** What a carrier does at the node he has reached. Null: he is home. */
-function act(game: Game, carrier: Carrier): Carrier | null {
+/**
+ * What a carrier does at the node he has reached. Null: he is home. `other` is
+ * the donkey beside a man, or the man beside a donkey.
+ */
+function act(game: Game, carrier: Carrier, other?: Carrier): Carrier | null {
     const { map } = game;
     const { player, road, from, to: at, start, ticks, load, goal } = carrier;
     const step = (to: number, change: Partial<Carrier> = {}): Carrier => ({
@@ -714,7 +876,7 @@ function act(game: Game, carrier: Carrier): Carrier | null {
             return step(stepHome(map, player, at));
         }
 
-        changeStock(game, player, 'helper', 1);
+        changeStock(game, player, KINDS[carrier.kind], 1);
 
         if (load) {
             takeIn(game, player, load);
@@ -741,7 +903,14 @@ function act(game: Game, carrier: Carrier): Carrier | null {
         return toward(goal);
     }
 
-    const wanted = game.goods.filter((good) => good.road === road);
+    // One good is left for the other one when he is on his way to fetch it.
+    const taken =
+        other && !other.load
+            ? game.goods.find((g) => g.road === road && g.at === other.goal)
+            : undefined;
+    const wanted = game.goods.filter(
+        (good) => good.road === road && good !== taken,
+    );
     const here = wanted.find((good) => good.at === at);
 
     if (load) {
@@ -777,8 +946,9 @@ function act(game: Game, carrier: Carrier): Carrier | null {
         return toward(other, { load: { kind, target }, goal: other });
     }
 
-    const next = wanted[0]?.at ?? road;
-    const free = { load: null, goal: -1 };
+    const goalNow = wanted[0]?.at ?? -1;
+    const next = goalNow === -1 ? road : goalNow;
+    const free = { load: null, goal: goalNow };
 
     if (next !== at) {
         return toward(next, free);

@@ -88,6 +88,10 @@ export const REPLAY: {
         command(6000, 0, 18, 6841, 'road', [4, 3, 3, 3, 3, 2]),
         ...[19, 20, 21, 22].map((seq) => send(6500, 0, seq, 7734, 'stone')),
         command(REROUTED, 0, 23, 7096, 'unroad'),
+        // So many that the road gets a donkey, which brings some of them.
+        ...Array.from({ length: 12 }, (_, i) =>
+            send(7000, 0, 24 + i, 6460, 'stone'),
+        ),
         command(9999, 3, 1, 12_345),
         // Still waiting when the hash is taken.
         command(10_000, 0, 2, 4321),
@@ -100,4 +104,4 @@ export const REPLAY: {
  * The hash after `REPLAY.ticks`. Every browser must find the same number. It
  * changes only when a rule, the test valley or the map format is changed.
  */
-export const REPLAY_HASH = 1500380752;
+export const REPLAY_HASH = 3047865304;

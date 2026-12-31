@@ -19,12 +19,14 @@ const SHOTS = [
 // headquarters: close to its front.
 // road: a built road between two flags, and a planned one that goes on from there.
 // carriers: two of them bring goods from the headquarters along two roads.
+// busy: a road with so many goods that a donkey helps, beside one like all others.
 const GAME_SHOTS = [
     { file: 'game-valley', query: '' },
     { file: 'game-grounds', query: '?map=grounds', far: true },
     { file: 'game-road', query: '', road: true },
     { file: 'game-headquarters', query: '', headquarters: true },
     { file: 'game-carriers', query: '', carriers: true },
+    { file: 'game-busy-road', query: '', busy: true },
 ];
 const ALL = [...SHOTS, ...GAME_SHOTS].map((shot) => shot.file);
 
@@ -160,6 +162,7 @@ try {
         road = false,
         headquarters = false,
         carriers = false,
+        busy = false,
     } of gameShots) {
         await page.goto(GAME + query);
         await page.locator('canvas').waitFor({ timeout: 120_000 });
@@ -240,7 +243,7 @@ try {
             await page.mouse.move(800, 895);
         }
 
-        if (carriers) {
+        if (carriers || busy) {
             const press = (name) =>
                 page.getByRole('button', { name, exact: true }).click();
             const build = async (...steps) => {
@@ -259,9 +262,16 @@ try {
                     name: `Build a road from flag ${i} of ${count}`,
                 });
             await flag(1, 1).press('Enter');
-            await build(southWest, southWest, 'South-east');
-            await press('Build road');
-            await build('West', ...Array(7).fill(southWest));
+
+            if (busy) {
+                await build('West', southWest, 'West', southWest);
+                await flag(1, 2).press('Enter');
+                await build(...Array(4).fill(southWest), 'South-east');
+            } else {
+                await build(southWest, southWest, 'South-east');
+                await press('Build road');
+                await build('West', ...Array(7).fill(southWest));
+            }
 
             // Until both carriers wait on their roads. Then all goods leave in one tick.
             await press('Top speed');
@@ -270,14 +280,11 @@ try {
             await page.waitForTimeout(500);
             const goods = page.getByLabel('Goods to send');
 
-            for (const kind of [
-                'logs',
-                'boards',
-                'stone',
-                'coal',
-                'beer',
-                'beer',
-            ]) {
+            const kinds = ['logs', 'boards', 'stone', 'coal', 'beer'];
+
+            for (const kind of busy
+                ? Array(4).fill(kinds).flat()
+                : [...kinds, 'beer']) {
                 await goods.selectOption(
                     await goods
                         .locator('option', { hasText: kind })
@@ -289,18 +296,19 @@ try {
             const sent = Number(await page.getByTestId('tick').innerText());
             await press('Normal speed');
             // By then both carry something, and two goods lie at the flag between them.
+            // On the busy road the carrier and his donkey have just taken their loads.
             await page.waitForFunction(
                 (tick) =>
                     Number(
                         document.querySelector('[data-testid="tick"]')
                             .innerText,
                     ) >= tick,
-                sent + 558,
+                sent + (busy ? 735 : 558),
                 { timeout: 120_000 },
             );
             await press('Pause');
 
-            await flag(2, 3).focus();
+            await flag(busy ? 1 : 2, 3).focus();
             await page.waitForTimeout(700);
             await page.mouse.move(800, 390);
 
@@ -314,6 +322,11 @@ try {
 
             for (let i = 0; i < 14; i++) {
                 await page.keyboard.press('ArrowUp');
+            }
+
+            // Along the busy road, where both of them walk.
+            for (let i = 0; busy && i < 13; i++) {
+                await page.keyboard.press('ArrowLeft');
             }
 
             await page.locator('canvas').blur();

@@ -754,20 +754,44 @@ function landMaterial(
     return material;
 }
 
+/**
+ * Two ruts, the marks of hooves between and beside them, and flat stones in the
+ * soft places. What is small fades before it flickers.
+ */
+const DONKEY_ROAD = `
+vec2 bent = vWp.xz + (vec2(vn(vWp.xz * 1.7), vn(vWp.xz * 1.7 + 9.)) - .5) * .5;
+float fine = smoothstep(.35, .12, across), lane = ways.y + (n - .5) * .12;
+float rut = smoothstep(.17, .07, abs(lane - .44));
+earth *= mix(mix(1.15, .8, smoothstep(.1, .7, lane)), .3, rut);
+vec2 hoof = bent * 2.7, tread = floor(hoof), foot = hoof - tread - .5 - (vec2(hh(tread), hh(tread + 7.7)) - .5) * .5;
+// A ring that is open at one side.
+float mark = smoothstep(.09, .03, abs(length(foot * vec2(1.25, 1.)) - .19)) * smoothstep(-.14, -.04, foot.y) * smoothstep(.35, .45, hh(tread + 3.1));
+earth *= 1. - mark * fine * (1. - rut) * .75;
+vec2 slab = bent * 1.5, bed = floor(slab), at = slab - bed - .5 - (vec2(hh(bed + 1.3), hh(bed + 5.9)) - .5) * .3;
+float laid = step(.62, hh(bed + 11.)), rim = max(abs(at.x) * 1.1 + abs(at.y) * .5, abs(at.y) * 1.15 + abs(at.x) * .3) + (speck - .5) * .12;
+earth = mix(earth, earth * .5, laid * smoothstep(.40, .34, rim));
+earth = mix(earth, vec3(.105, .095, .082) * (.7 + hh(bed + 2.) * .6) * (.6 + speck * .8), laid * smoothstep(.34, .29, rim) * trod);`;
+
 // Trodden earth, and crushed stone where a road crosses rock.
 const roadColor = (rare: boolean) => `
+vec2 ways = fromRoads(vWp.xz);
 float way = fromRoad(vWp.xz);
 if (way < 1.) {
     // Meters that a pixel covers. A road fades far away, before it flickers.
     float across = (abs(gX.x) + abs(gX.z) + abs(gY.x) + abs(gY.z)) / uM.x, soft = .08 + across * .3;
     // Grass creeps in from the sides.
     float side = .5 + (speck - .5) * .55;
-    gRoad = smoothstep(side + soft, side - soft, way) * smoothstep(6., 2.5, across);
-    float packed = smoothstep(.45, .1, way + (n - .5) * .3);
+    // Less so on a donkey road, which is 1.6 m wide.
+    float trod = smoothstep(.8 + soft, .8 - soft, ways.y + (speck - .5) * .3);
+    gRoad = max(smoothstep(side + soft, side - soft, ways.x), trod) * smoothstep(6., 2.5, across);
+    float packed = smoothstep(.45, .1, ways.x + (n - .5) * .3);
     // Peat. The scan gives only light and dark, because its leaves are red and green.
     vec3 earth = vec3(.50, .33, .21) * dot(tri(tMud).rgb, vec3(.33)) * mix(.6, 1.15, packed);
     float hard = smoothstep(.4, .7, ${rare ? 'max(vKind.y, vRare.x)' : 'vKind.y'});
     if (hard > 0.) earth = mix(earth, textureGrad(tRock, gP.xz * 3., gX.xz * 3., gY.xz * 3.).rgb * mix(vec3(1., 1.4, 2.1), vec3(1.4, 1.95, 2.9), packed), hard);
+    if (trod > 0.) {
+        ${DONKEY_ROAD}
+    }
     g = mix(g, earth, gRoad);
 }`;
 

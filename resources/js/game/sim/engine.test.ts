@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { DONKEY } from './carriers';
 import { changeStock, createGame, enqueue, hash, step } from './engine';
 import type { Command, CommandRefused, Game } from './engine';
 import { KINDS, startingStock } from './goods';
@@ -69,6 +70,28 @@ describe('10,000 ticks', () => {
         expect(before).toContain(after[0]);
     });
 
+    it('give a busy road its donkey, which delivers', () => {
+        const game = play(seed, commands, 7000);
+        const loads = new Set<number>();
+        let brought = 0;
+
+        while (game.tick < ticks) {
+            const { carriers, delivered } = game;
+            step(game);
+            const before = carriers.find(({ kind }) => kind === DONKEY);
+            const now = game.carriers.find(({ kind }) => kind === DONKEY);
+
+            if (now?.load) {
+                loads.add(now.load.kind);
+            } else if (before?.load && game.delivered !== delivered) {
+                brought++;
+            }
+        }
+
+        expect([...loads]).toEqual([KINDS.indexOf('stone')]);
+        expect(brought).toBeGreaterThan(2);
+    });
+
     it('leave the roads that the replay means to build', () => {
         const events: CommandRefused[] = [];
         const game = play(seed, commands, ticks, events);
@@ -106,7 +129,7 @@ describe('10,000 ticks', () => {
             [
                 ['logs', 1],
                 ['boards', 2],
-                ['stone', 5],
+                ['stone', 17],
                 ['coal', 1],
             ],
             [

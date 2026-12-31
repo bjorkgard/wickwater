@@ -1,16 +1,19 @@
 import { InstancedMesh, Matrix4, Sprite, Vector3 } from 'three';
 import type { BufferGeometry } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { DONKEY } from '../sim/carriers';
 import type { WaitingGood } from '../sim/carriers';
-import { createGame, enqueue, step } from '../sim/engine';
+import { changeStock, createGame, enqueue, step } from '../sim/engine';
 import type { Game } from '../sim/engine';
-import { GOODS } from '../sim/goods';
+import { GOODS, KINDS } from '../sim/goods';
 import { neighbour } from '../sim/map';
 import { REPLAY } from '../sim/replay';
+import { isDonkeyRoad } from '../sim/roads';
 import { testValley } from '../sim/test-valley';
+import { meadow } from '../sim/testing';
 import { goodsShapes } from './goods';
 import { Ground } from './ground';
-import { Clock, People, settler } from './people';
+import { Clock, donkey, People, settler } from './people';
 import { bendAt } from './roads';
 import type { Spot } from './roads';
 
@@ -34,8 +37,8 @@ function placesOf(meshes: InstancedMesh[]): Matrix4[] {
 
 const instanced = (people: People) =>
     people.group.children.filter((one) => one instanceof InstancedMesh);
-const everyone = (people: People) => placesOf(instanced(people).slice(0, 2));
-const allGoods = (people: People) => placesOf(instanced(people).slice(2));
+const everyone = (people: People) => placesOf(instanced(people).slice(0, 3));
+const allGoods = (people: People) => placesOf(instanced(people).slice(3));
 const spotOf = (at: Matrix4) => new Vector3().setFromMatrixPosition(at);
 
 describe('a settler', () => {
@@ -275,6 +278,7 @@ describe('people', () => {
                     tick,
                     carriers: [
                         {
+                            kind: KINDS.indexOf('helper'),
                             player: 0,
                             road: bend,
                             from,
@@ -383,6 +387,242 @@ describe('people', () => {
     });
 });
 
+/** A shape from above, wherever it stands. */
+interface Footprint {
+    middle: Vector3;
+    /** From the middle to its right side and to its front. */
+    sides: Vector3[];
+}
+
+function footprint(shape: BufferGeometry, at: Matrix4): Footprint {
+    shape.computeBoundingBox();
+    const { min, max } = shape.boundingBox!;
+    const middle = min.clone().add(max).multiplyScalar(0.5);
+    const [x, , z] = max.clone().sub(middle).toArray();
+    const place = (point: Vector3) => point.applyMatrix4(at).setY(0);
+    const to = place(middle.clone());
+
+    return {
+        middle: to,
+        sides: [new Vector3(x, 0, 0), new Vector3(0, 0, z)].map((side) =>
+            place(side.add(middle)).sub(to),
+        ),
+    };
+}
+
+/** Meters between two footprints, or below 0 when they are in each other. */
+function gap(a: Footprint, b: Footprint): number {
+    const way = b.middle.clone().sub(a.middle);
+    const all = [...a.sides, ...b.sides];
+
+    return Math.max(
+        ...all.map((side) => {
+            const axis = side.clone().normalize();
+            const reach = all.reduce(
+                (sum, one) => sum + Math.abs(one.dot(axis)),
+                0,
+            );
+
+            return Math.abs(way.dot(axis)) - reach;
+        }),
+    );
+}
+
+describe('a donkey', () => {
+    const shape = donkey();
+
+    it('is light, stands on its hooves, and has long ears', () => {
+        shape.computeBoundingBox();
+        const { min, max } = shape.boundingBox!;
+
+        expect(triangles(shape)).toBeLessThanOrEqual(1500);
+        expect(min.y).toBeGreaterThan(-0.02);
+        expect(min.y).toBeLessThan(0.02);
+        // The back is at 1.15 m, and the ears are the highest.
+        expect(max.y).toBeGreaterThan(1.55);
+        expect(max.y).toBeLessThan(1.8);
+        expect(max.x - min.x).toBeLessThan(0.75);
+        expect(max.z - min.z).toBeGreaterThan(1.5);
+        expect(max.z - min.z).toBeLessThan(2);
+    });
+
+    // Straight on, softly bent, and as sharp as a road can turn.
+    it.each([
+        ['straight', [1, 1, 1, 1]],
+        ['bent', [1, 2, 1, 6, 1]],
+        ['sharply bent', [1, 1, 3, 1, 1, 3, 1]],
+    ])(
+        'and its carrier never stand in or walk through each other: %s road',
+        (_, steps) => {
+            const start = 40 * 128 + 40;
+            const land = new Ground(meadow(128, [start]));
+            const game = createGame(1, land.map);
+            const flag = start + 128;
+            const people = new People(land);
+            const goods = Object.keys(GOODS).length;
+            const shapes = goodsShapes();
+            enqueue(game, {
+                tick: 0,
+                player: 0,
+                seq: 0,
+                type: 'road',
+                node: flag,
+                steps,
+            });
+            expect(step(game)).toEqual([]);
+            const end = game.flags.findLastIndex((player) => player === 0);
+
+            // Every kind of goods, both ways, in an order that mixes them.
+            for (let i = 0; i < goods * 4; i++) {
+                changeStock(game, 0, KINDS[i % goods], 1);
+                game.orders[0].push({
+                    kind: (i * 7) % goods,
+                    target: end,
+                    road: -1,
+                });
+            }
+
+            const wasOnRoad = () =>
+                game.carriers.some(
+                    ({ kind, road, from }) =>
+                        kind === DONKEY &&
+                        isDonkeyRoad(game.roads, road) &&
+                        from !== start,
+                );
+            let together = 0;
+            let least = Infinity;
+            let longest = 0;
+            let before: Vector3[] = [];
+
+            while (game.tick < 7000) {
+                if (game.tick === 20) {
+                    // Now goods choose their road, and some come back.
+                    game.orders = game.orders.map((all) =>
+                        all.map((good) => ({
+                            ...good,
+                            road: game.carriers[0].road,
+                        })),
+                    );
+                }
+
+                if (game.tick % 200 === 100 && game.goods.length < 6) {
+                    game.goods = [
+                        ...game.goods,
+                        {
+                            player: 0,
+                            kind: (game.tick / 100) % goods,
+                            at: end,
+                            target: flag,
+                            since: game.tick,
+                            road: game.carriers[0].road,
+                        },
+                    ];
+                }
+
+                step(game);
+                const now = game.tick * 100;
+                people.tell({ ...game }, now);
+                people.update(now + 200);
+                const meshes = instanced(people);
+                const [man] = placesOf(meshes.slice(0, 2));
+                const [beast] = placesOf([meshes[2]]);
+                // The carrier too, when he makes room for the donkey.
+                const spots = [man, beast].filter(Boolean).map(spotOf);
+                before.forEach((spot, i) => {
+                    longest = Math.max(longest, spot.distanceTo(spots[i]));
+                });
+                before = spots;
+
+                if (!wasOnRoad() || !beast) {
+                    continue;
+                }
+
+                const hands = new Vector3(0, 1.02, 0.36).applyMatrix4(man);
+                const loads = meshes.slice(3).flatMap((mesh, kind) =>
+                    placesOf([mesh])
+                        .filter((at) => {
+                            const { x, y, z } = spotOf(at);
+
+                            return y > land.height(x, z) + 0.7;
+                        })
+                        .map((at) => ({
+                            isHis: spotOf(at).distanceTo(hands) < 0.001,
+                            is: footprint(shapes[kind], at),
+                        })),
+                );
+                const his = [
+                    footprint(meshes[0].geometry, man),
+                    ...loads.filter(({ isHis }) => isHis).map(({ is }) => is),
+                ];
+                const its = [
+                    footprint(shape, beast),
+                    ...loads.filter(({ isHis }) => !isHis).map(({ is }) => is),
+                ];
+                together++;
+                least = Math.min(
+                    least,
+                    ...his.flatMap((a) => its.map((b) => gap(a, b))),
+                );
+            }
+
+            expect(together).toBeGreaterThan(5000);
+            expect(least).toBeGreaterThan(0);
+            // They walk 20 cm in a tick, and more on the outside of a bend.
+            expect(longest).toBeLessThan(0.45);
+        },
+        30_000,
+    );
+
+    it('carries on its back', () => {
+        const people = new People(ground);
+        const game = createGame(REPLAY.seed, ground.map);
+        REPLAY.commands.forEach((command) => enqueue(game, command));
+
+        while (
+            !game.carriers.some(({ kind, load }) => kind === DONKEY && load)
+        ) {
+            step(game);
+        }
+
+        people.tell({ ...game }, 0);
+        people.update(1000);
+        const [at] = placesOf([instanced(people)[2]]);
+        const back = new Vector3(0, 1.25, -0.05).applyMatrix4(at);
+        const loads = allGoods(people).filter(
+            (o) => spotOf(o).distanceTo(back) < 0.1,
+        );
+        expect(loads).toHaveLength(1);
+        // What is long lies along the donkey, not across.
+        const [ahead, along] = [
+            new Vector3(0, 0, 1).transformDirection(at),
+            new Vector3(1, 0, 0).transformDirection(loads[0]),
+        ];
+        expect(Math.abs(ahead.dot(along))).toBeCloseTo(1, 3);
+    });
+
+    it('has room beside its carrier for every kind of goods', () => {
+        const reach = (axis: 'x' | 'z', ...all: BufferGeometry[]) =>
+            Math.max(
+                ...all.flatMap((one) => {
+                    one.computeBoundingBox();
+                    const { min, max } = one.boundingBox!;
+
+                    return [-min[axis], max[axis]];
+                }),
+            );
+        const goods = goodsShapes();
+        // The largest man is 1.85 m tall, and 0.57 m is their way from the middle.
+        const his = (reach('x', ...goods, settler(true)) * 1.85) / 1.8;
+        // Loads lie on the donkey with their middle over its back.
+        const its = Math.max(
+            ...goods.map((one) => reach('z', one.clone().center())),
+            reach('x', shape),
+        );
+
+        expect(his + its).toBeLessThan(2 * 0.57);
+    });
+});
+
 describe('goods at a flag', () => {
     const flag = 6841;
     const lay = (people: People, goods: WaitingGood[], now: number) => {
@@ -475,7 +715,7 @@ it('frees every shape and every list of places', () => {
         );
     }
 
-    expect(kept.size).toBe(2 * (2 + Object.keys(GOODS).length));
+    expect(kept.size).toBe(2 * (3 + Object.keys(GOODS).length));
     people.dispose();
     expect(kept.size).toBe(0);
 });

@@ -8,6 +8,7 @@ import {
     nodesAlong,
     noFlags,
     noRoads,
+    withDonkeyRoad,
     withoutRoadsAt,
     withRoad,
 } from '../sim/roads';
@@ -245,7 +246,17 @@ describe('the road picture', () => {
         const column = Math.floor((x - west) * across * width);
         const row = Math.floor((z - north) * down * height);
 
-        return (1 - dotsOf(picture)[row * width + column] / 255) * 1.5;
+        return (1 - dotsOf(picture)[(row * width + column) * 2] / 255) * 1.5;
+    };
+
+    /** The same for the middle of a donkey road. */
+    const fromDonkeyRoad = (picture: RoadPicture, x: number, z: number) => {
+        const { width } = picture.picture.image;
+        const { x: west, y: north } = picture.uniforms.uRoads.value;
+        const [column, row] = [(x - west) * 2, (z - north) * 2].map(Math.floor);
+        const near = dotsOf(picture)[(row * width + column) * 2 + 1] / 255;
+
+        return Math.sqrt(1 - near) * 1.8;
     };
 
     it('has a road along the way, and nothing beside it', () => {
@@ -264,6 +275,37 @@ describe('the road picture', () => {
         expect(fromRoad(picture, x, z + 0.75)).toBeLessThan(0.55);
         expect(fromRoad(picture, x + 8, z + 0.75)).toBeGreaterThan(0.45);
         expect(fromRoad(picture, x - 0.75, z)).toBeLessThan(0.55);
+    });
+
+    it('keeps a donkey road apart from the others that meet it', () => {
+        const both = withRoad(
+            withRoad(empty, 0, hub, [1, 1, 1]),
+            0,
+            hub,
+            [4, 4, 4],
+        );
+        const picture = shown({
+            ...both,
+            roads: withDonkeyRoad(
+                both.roads,
+                nodesAlong(128, hub, [1, 1, 1]),
+                true,
+            ),
+        });
+        const { x, z } = ground.position(hub);
+
+        for (let along = 1; along <= 11; along += 0.5) {
+            expect(fromDonkeyRoad(picture, x + along, z)).toBeLessThan(0.4);
+            expect(
+                Math.abs(fromDonkeyRoad(picture, x + along, z + 0.75) - 0.75),
+            ).toBeLessThan(0.3);
+            expect(fromDonkeyRoad(picture, x + along, z + 2.6)).toBe(1.8);
+            expect(fromDonkeyRoad(picture, x - along - 1.5, z)).toBe(1.8);
+            expect(fromRoad(picture, x - along, z)).toBeLessThan(0.4);
+        }
+
+        // Away from the patches at its flags it is no other road too.
+        expect(fromRoad(picture, x + 6, z)).toBe(1.5);
     });
 
     it('bends softly past a node', () => {
@@ -288,7 +330,7 @@ describe('the road picture', () => {
             expect(isSame(picture, shown(land))).toBe(true);
 
             // Exactly what differs is sent, or a little more.
-            const isSent = new Uint8Array(before.length);
+            const isSent = new Uint8Array(before.length / 2);
 
             for (const { start, count } of dots.updateRanges) {
                 isSent.fill(1, start / 4, (start + count) / 4);
@@ -297,10 +339,10 @@ describe('the road picture', () => {
             const sent = isSent.filter(Boolean).length;
             expect(
                 before.every(
-                    (dot, i) => dot === dotsOf(picture)[i] || isSent[i],
+                    (dot, i) => dot === dotsOf(picture)[i] || isSent[i >> 1],
                 ),
             ).toBe(true);
-            expect(sent).toBeLessThan(before.length / 50);
+            expect(sent).toBeLessThan(isSent.length / 50);
 
             return sent;
         };
@@ -310,6 +352,13 @@ describe('the road picture', () => {
         // A flag that splits a road only adds a patch.
         show({ ...land, flags: land.flags.with(hub + 2, 0) });
         expect(show({ ...land, flags: land.flags.with(8240, 0) })).toBe(0);
+        // Another kind of road in the same place.
+        const way = nodesAlong(128, hub, [1, 1]);
+        const kind = (isOne: boolean) =>
+            show({ ...land, roads: withDonkeyRoad(land.roads, way, isOne) });
+        expect(kind(true)).toBeGreaterThan(0);
+        expect(kind(false)).toBeGreaterThan(0);
+        kind(true);
         show({ ...land, roads: withoutRoadsAt(land, hub + 1) });
         show({ ...land, roads: withoutRoadsAt(land, hub) });
         show({ ...land, roads: withoutRoadsAt(land, hub + 2) });
@@ -337,9 +386,9 @@ describe('the road picture', () => {
             i % width === width - 1;
 
         expect(dotsOf(picture).some(Boolean)).toBe(true);
-        expect(dotsOf(picture).some((dot, i) => dot > 0 && isEdge(i))).toBe(
-            false,
-        );
+        expect(
+            dotsOf(picture).some((dot, i) => dot > 0 && isEdge(i >> 1)),
+        ).toBe(false);
         const { x, z } = ground.position(last);
         expect(fromRoad(picture, x, z)).toBe(0);
     });
