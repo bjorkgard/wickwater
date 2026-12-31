@@ -13,11 +13,14 @@ import { testValley } from '../sim/test-valley';
 import { meadow } from '../sim/testing';
 import { goodsShapes } from './goods';
 import { Ground } from './ground';
-import { Clock, donkey, People, settler } from './people';
+import { donkey, settler } from './figures';
+import { Clock, People } from './people';
 import { bendAt } from './roads';
 import type { Spot } from './roads';
 
 const ground = new Ground(testValley(128));
+/** Wherever people are, they are drawn. */
+const EYE = new Vector3(100, 60, 200);
 const triangles = (shape: BufferGeometry) =>
     shape.attributes.position.count / 3;
 
@@ -37,15 +40,15 @@ function placesOf(meshes: InstancedMesh[]): Matrix4[] {
 
 const instanced = (people: People) =>
     people.group.children.filter((one) => one instanceof InstancedMesh);
-const everyone = (people: People) => placesOf(instanced(people).slice(0, 3));
-const allGoods = (people: People) => placesOf(instanced(people).slice(3));
+const everyone = (people: People) => placesOf(instanced(people).slice(0, 4));
+const allGoods = (people: People) => placesOf(instanced(people).slice(4));
 const spotOf = (at: Matrix4) => new Vector3().setFromMatrixPosition(at);
 
 describe('a settler', () => {
     it.each([false, true])(
-        'is 1.8 m tall, stands on his feet and is light, carrying: %s',
-        (carries) => {
-            const shape = settler(carries);
+        'is 1.8 m tall, stands on his feet and is light, far away: %s',
+        (isFar) => {
+            const shape = settler(isFar);
             shape.computeBoundingBox();
             const { min, max } = shape.boundingBox!;
 
@@ -188,7 +191,7 @@ function play(
     look: (people: People, game: Game, now: number) => void,
     { ticksPerMessage = 1, pauseAt = -1 } = {},
 ): People {
-    const people = new People(ground);
+    const people = new People(ground, false);
     const game = createGame(REPLAY.seed, ground.map);
     REPLAY.commands.forEach((command) => enqueue(game, command));
     let now = 0;
@@ -203,7 +206,7 @@ function play(
 
         for (let i = 0; i < frames; i++) {
             now += 100 / 6;
-            people.update(now);
+            people.update(EYE, now);
             look(people, game, now);
         }
     }
@@ -265,7 +268,7 @@ describe('people', () => {
     });
 
     it('walk in the bend of a road and beside the pole of a flag', () => {
-        const people = new People(ground);
+        const people = new People(ground, false);
         const { flags, roads } = createGame(1, ground.map);
         // From the flag to the east, and sharply back to the south-west.
         const [flag, bend] = [6841, 6842];
@@ -278,6 +281,7 @@ describe('people', () => {
                     tick,
                     carriers: [
                         {
+                            id: 0,
                             kind: KINDS.indexOf('helper'),
                             player: 0,
                             road: bend,
@@ -296,7 +300,7 @@ describe('people', () => {
                 },
                 tick * 1000,
             );
-            people.update(tick * 1000 + 500);
+            people.update(EYE, tick * 1000 + 500);
 
             return spotOf(everyone(people)[0]);
         };
@@ -316,7 +320,7 @@ describe('people', () => {
     });
 
     it('are where the engine has them after a long time without a frame', () => {
-        const people = new People(ground);
+        const people = new People(ground, false);
         const game = createGame(REPLAY.seed, ground.map);
         REPLAY.commands.forEach((command) => enqueue(game, command));
         let most = 0;
@@ -332,10 +336,10 @@ describe('people', () => {
         expect(most).toBeLessThan(6);
 
         const end = 10_000 * 100 + 1000;
-        const fresh = new People(ground);
+        const fresh = new People(ground, false);
         fresh.tell({ ...game }, end - 1000);
-        people.update(end);
-        fresh.update(end);
+        people.update(EYE, end);
+        fresh.update(EYE, end);
         const spots = (of: People) =>
             [...everyone(of), ...allGoods(of)].map((o) => spotOf(o).toArray());
 
@@ -368,7 +372,9 @@ describe('people', () => {
     it('carry what they have in front of them, and it is drawn once', () => {
         let carried = 0;
         play(1200, (people, game) => {
-            const loads = placesOf([instanced(people)[1]]);
+            const loads = people['walkers']
+                .filter(({ carrier }) => carrier.load)
+                .map(({ at }) => at);
             const goods = allGoods(people);
 
             for (const at of loads) {
@@ -458,7 +464,7 @@ describe('a donkey', () => {
             const land = new Ground(meadow(128, [start]));
             const game = createGame(1, land.map);
             const flag = start + 128;
-            const people = new People(land);
+            const people = new People(land, false);
             const goods = Object.keys(GOODS).length;
             const shapes = goodsShapes();
             enqueue(game, {
@@ -522,10 +528,10 @@ describe('a donkey', () => {
                 step(game);
                 const now = game.tick * 100;
                 people.tell({ ...game }, now);
-                people.update(now + 200);
+                people.update(EYE, now + 200);
                 const meshes = instanced(people);
                 const [man] = placesOf(meshes.slice(0, 2));
-                const [beast] = placesOf([meshes[2]]);
+                const [beast] = placesOf(meshes.slice(2, 4));
                 // The carrier too, when he makes room for the donkey.
                 const spots = [man, beast].filter(Boolean).map(spotOf);
                 before.forEach((spot, i) => {
@@ -538,7 +544,7 @@ describe('a donkey', () => {
                 }
 
                 const hands = new Vector3(0, 1.02, 0.36).applyMatrix4(man);
-                const loads = meshes.slice(3).flatMap((mesh, kind) =>
+                const loads = meshes.slice(4).flatMap((mesh, kind) =>
                     placesOf([mesh])
                         .filter((at) => {
                             const { x, y, z } = spotOf(at);
@@ -574,7 +580,7 @@ describe('a donkey', () => {
     );
 
     it('carries on its back', () => {
-        const people = new People(ground);
+        const people = new People(ground, false);
         const game = createGame(REPLAY.seed, ground.map);
         REPLAY.commands.forEach((command) => enqueue(game, command));
 
@@ -585,8 +591,8 @@ describe('a donkey', () => {
         }
 
         people.tell({ ...game }, 0);
-        people.update(1000);
-        const [at] = placesOf([instanced(people)[2]]);
+        people.update(EYE, 1000);
+        const [at] = placesOf(instanced(people).slice(2, 4));
         const back = new Vector3(0, 1.25, -0.05).applyMatrix4(at);
         const loads = allGoods(people).filter(
             (o) => spotOf(o).distanceTo(back) < 0.1,
@@ -612,7 +618,7 @@ describe('a donkey', () => {
             );
         const goods = goodsShapes();
         // The largest man is 1.85 m tall, and 0.57 m is their way from the middle.
-        const his = (reach('x', ...goods, settler(true)) * 1.85) / 1.8;
+        const his = (reach('x', ...goods, settler()) * 1.85) / 1.8;
         // Loads lie on the donkey with their middle over its back.
         const its = Math.max(
             ...goods.map((one) => reach('z', one.clone().center())),
@@ -628,7 +634,7 @@ describe('goods at a flag', () => {
     const lay = (people: People, goods: WaitingGood[], now: number) => {
         const { flags, roads } = createGame(1, ground.map);
         people.tell({ tick: now, carriers: [], goods, flags, roads }, now);
-        people.update(now + 1000);
+        people.update(EYE, now + 1000);
     };
     const good = (since: number, kind = 1): WaitingGood => ({
         player: 0,
@@ -640,7 +646,7 @@ describe('goods at a flag', () => {
     });
 
     it('lie in a ring 0.8 m from the pole, each at a place of its own', () => {
-        const people = new People(ground);
+        const people = new People(ground, false);
         // The last three are alike in everything.
         lay(
             people,
@@ -661,7 +667,7 @@ describe('goods at a flag', () => {
     });
 
     it('stay where they are when another one is taken', () => {
-        const people = new People(ground);
+        const people = new People(ground, false);
         lay(people, [good(1), good(2), good(3)], 1);
         const before = allGoods(people).map((at) => at.elements.join());
         lay(people, [good(2), good(3), good(4)], 2000);
@@ -681,7 +687,7 @@ describe('goods at a flag', () => {
         vi.stubGlobal('document', {
             createElement: () => ({ getContext: () => pen }),
         });
-        const people = new People(ground);
+        const people = new People(ground, false);
         const tags = () =>
             people.group.children.filter((one) => one instanceof Sprite);
         lay(
@@ -715,7 +721,7 @@ it('frees every shape and every list of places', () => {
         );
     }
 
-    expect(kept.size).toBe(2 * (3 + Object.keys(GOODS).length));
+    expect(kept.size).toBe(2 * (4 + Object.keys(GOODS).length));
     people.dispose();
     expect(kept.size).toBe(0);
 });

@@ -396,6 +396,7 @@ for (const who of ['helper', 'donkey'] as const) {
                             carriers: isBusy
                                 ? [
                                       {
+                                          id: 0,
                                           kind,
                                           player: 0,
                                           road: flag + 2,
@@ -1077,6 +1078,7 @@ test('leaving a map frees all graphics memory', async ({ page }) => {
                     tick: 0,
                     carriers: [
                         {
+                            id: 0,
                             kind: donkey,
                             player: 0,
                             road: 5001,

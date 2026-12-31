@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { DONKEY, FLAG_ROOM, staffing } from './carriers';
+import { DONKEY, FLAG_ROOM, roadsOf, staffing } from './carriers';
 import { changeStock, createGame, enqueue, hash, step } from './engine';
 import type { Command, CommandRefused, Game } from './engine';
 import { KINDS } from './goods';
@@ -7,7 +7,12 @@ import type { Kind } from './goods';
 import { RESOURCE } from './map';
 import type { GameMap } from './map';
 import { STEEPEST } from './headquarters';
-import { isDonkeyRoad, walkingTicks } from './roads';
+import {
+    isDonkeyRoad,
+    nodesAlong,
+    walkingTicks,
+    withDonkeyRoad,
+} from './roads';
 import { countAll, meadow } from './testing';
 
 const SIZE = 128;
@@ -68,6 +73,10 @@ class Play {
         for (let i = 0; i < ticks; i++) {
             this.refused.push(...step(this.game));
             expect(countAll(this.game)).toEqual(this.expected);
+            const { carriers } = this.game;
+            expect(new Set(carriers.map(({ id }) => id)).size).toBe(
+                carriers.length,
+            );
             look();
         }
 
@@ -1755,6 +1764,184 @@ describe('two players', () => {
     });
 });
 
+it('a helper turns back in the middle of a road when a new one makes that shorter', () => {
+    const far = HOME + 8;
+    const corner = nodesAlong(SIZE, far, [3, 3, 3, 3, 3])[5];
+    const [, middle] = nodesAlong(SIZE, corner, [2, 2]);
+    const play = new Play()
+        .road(HOME, 1, 1, 1, 1, 1, 1, 1, 1)
+        .road(far, 3, 3, 3, 3, 3)
+        .road(corner, 2, 2)
+        .until((p) => p.carrier(middle)?.to === HOME + 1)
+        // Back and along it are 1 + 8 steps, and onward there are 7 + 5.
+        .road(HOME, 2, 2, 2, 2, 2, 1, 1, 1)
+        .until((p) => p.carrier(middle)?.from === HOME + 1);
+
+    expect(play.refused).toEqual([]);
+    expect(play.carrier(middle)?.to).toBe(HOME);
+});
+
+describe('hundreds of walkers', () => {
+    /** Two hundred roads in all directions from the headquarters, over hills. */
+    const net = (): Game => {
+        const map = meadow(SIZE, [START]);
+        map.height.forEach((_, node) => {
+            const column = node % SIZE;
+            const row = (node - column) / SIZE;
+            const isHome = Math.abs(row - 60) < 4 && Math.abs(column - 60) < 4;
+            map.height[node] = isHome ? 10 : 10 + ((row * 5 + column * 3) % 7);
+        });
+        const game = createGame(1, map);
+        const flags = new Set([HOME]);
+        let count = 0;
+
+        // The list grows on the way.
+        for (const node of flags) {
+            for (const direction of [1, 3, 4, 6]) {
+                const steps = Array<number>(4).fill(direction);
+                const { tick } = game;
+
+                if (count < 200) {
+                    const command = { tick, player: 0, seq: 0, node, steps };
+                    enqueue(game, { ...command, type: 'road' });
+
+                    if (step(game).length === 0) {
+                        count++;
+                        flags.add(nodesAlong(SIZE, node, steps)[4]);
+                    }
+                }
+            }
+        }
+
+        return game;
+    };
+
+    it('take the cheapest ways, and of equal ones the one with the lowest nodes', () => {
+        const game = net();
+        game.stocks = [game.stocks[0].with(kind('helper'), 300)];
+        const give = (type: Command['type'], node: number) =>
+            enqueue(game, { tick: game.tick, player: 0, seq: 0, type, node });
+        // Everyone who is missing leaves in this tick.
+        give('flag', at(63, 59));
+
+        for (let i = 0; i < 400; i++) {
+            if (i % 7 === 3 && i > 60 && i < 200) {
+                // Some must turn back in the middle of a road.
+                const middles = [...roadsOf(game).keys()];
+                give('unroad', middles[(i * 7) % middles.length]);
+            }
+
+            expect(step(game)).toEqual([]);
+        }
+
+        expect(game.carriers.length).toBeGreaterThan(150);
+        // As it was when every node was searched for each step.
+        expect(hash(game)).toBe(812_905_047);
+    });
+});
+
+describe('the number of a carrier', () => {
+    const ids = ({ carriers }: Game) =>
+        carriers.map(({ id }) => id).sort((a, b) => a - b);
+
+    it('goes on for all players together, and nobody gets it again', () => {
+        const play = new Play()
+            .road(HOME, EAST, EAST)
+            .give('road', HOME_2, { player: 1, steps: [EAST, EAST] })
+            .run(1);
+        const { game } = play;
+        expect(game.carriers.map(({ player, id }) => [player, id])).toEqual([
+            [0, 0],
+            [1, 1],
+        ]);
+
+        play.run(100).give('unroad', HOME + 1);
+        play.run(100).road(HOME, EAST, EAST).run(1);
+        expect(ids(game)).toEqual([1, 2]);
+    });
+
+    it('stays his from the door until he is home', () => {
+        const play = new Play()
+            .road(HOME, ...Array<number>(8).fill(EAST))
+            .send(HOME + 8, 'boards', 12);
+        const { game } = play;
+        const last = new Map<number, Game['carriers'][number]>();
+        const look = () => {
+            const now = new Map(game.carriers.map((c) => [c.id, c]));
+
+            for (const [id, { kind, from, to }] of now) {
+                const before = last.get(id);
+                // He goes on from a node of his last step, or he has just come out.
+                expect(before ? [before.from, before.to] : [START]).toContain(
+                    from,
+                );
+                expect(before?.kind ?? kind).toBe(kind);
+                expect(before || to === HOME).toBeTruthy();
+            }
+
+            for (const [id, { to }] of last) {
+                expect(now.has(id) || to === START).toBe(true);
+            }
+
+            last.clear();
+            now.forEach((carrier, id) => last.set(id, carrier));
+        };
+
+        play.run(200, look);
+        play.set((game) => {
+            const nodes = nodesAlong(SIZE, HOME, Array(8).fill(EAST));
+            game.roads = withDonkeyRoad(game.roads, nodes, true);
+        });
+        // Two flags in one tick, and later one half after the other goes.
+        play.give('flag', HOME + 2)
+            .give('flag', HOME + 5)
+            .run(300, look);
+        expect(ids(game)).toEqual([0, 1, 2, 3]);
+        play.give('unroad', HOME + 6).run(37, look);
+        play.give('unflag', HOME + 2).run(600, look);
+        expect(ids(game)).toEqual([]);
+        expect(play.refused).toEqual([]);
+    });
+
+    it('is the same in two browsers, and in a copy that goes on', () => {
+        const played = (isTurned: boolean) => {
+            const { map } = new Play().game;
+            const game = createGame(1, map);
+            const commands = [HOME, HOME_2].flatMap((node, player) =>
+                [EAST, 3, 2].map((way, seq) => ({
+                    tick: 5 * seq,
+                    player,
+                    seq,
+                    type: 'road' as const,
+                    node,
+                    steps: [way, way],
+                })),
+            );
+            (isTurned ? commands.toReversed() : commands).forEach((command) =>
+                expect(enqueue(game, command)).toBeNull(),
+            );
+
+            return game;
+        };
+        const run = (game: Game, ticks: number) => {
+            for (let i = 0; i < ticks; i++) {
+                expect(step(game)).toEqual([]);
+            }
+
+            return game;
+        };
+        const [one, other] = [false, true].map((is) => run(played(is), 7));
+        const copy = structuredClone(one);
+
+        expect(ids(one)).toEqual([0, 1, 2, 3]);
+        [one, other, copy].forEach((game) => run(game, 100));
+        expect(ids(one)).toEqual([0, 1, 2, 3, 4, 5]);
+        expect(other.carriers).toEqual(one.carriers);
+        expect(copy.carriers).toEqual(one.carriers);
+        expect([other.nextId, copy.nextId]).toEqual([6, 6]);
+    });
+});
+
 describe('the fingerprint', () => {
     it('is the same for equal states, however they came to be', () => {
         const roads = [
@@ -1822,7 +2009,8 @@ describe('the fingerprint', () => {
             hash(
                 new Play()
                     .set((game) => {
-                        game.carriers = order.map((i) => ({
+                        game.carriers = order.map((i, id) => ({
+                            id,
                             kind: kind(i === 3 ? 'donkey' : 'helper'),
                             player: 0,
                             road: -1,
@@ -1840,6 +2028,14 @@ describe('the fingerprint', () => {
         expect(walk([1, 0, 2])).toBe(walk([0, 1, 2]));
         expect(walk([0, 2, 1])).toBe(walk([0, 1, 2]));
         expect(walk([3, 0])).toBe(walk([0, 3]));
+    });
+
+    it('does not tell which numbers carriers have', () => {
+        const { game } = new Play().road(HOME, EAST, EAST).run(100);
+        const carriers = game.carriers.map((c) => ({ ...c, id: c.id + 5 }));
+
+        expect(carriers).toHaveLength(1);
+        expect(hash({ ...game, carriers, nextId: 9 })).toBe(hash(game));
     });
 
     it('does not tell in which order goods for different roads are listed', () => {
@@ -1918,11 +2114,12 @@ describe('the fingerprint', () => {
             .until((play) => play.game.carriers[0].load !== null);
         const { game } = play;
         const [carrier] = game.carriers;
+        const fields = Object.keys(carrier).filter((key) => key !== 'id');
         const [good] = game.goods;
         const [order] = game.orders[0];
         const [[road, shift]] = game.shifts;
         const changes: Partial<Game>[] = [
-            ...Object.keys(carrier).map((key) => ({
+            ...fields.map((key) => ({
                 carriers: [
                     {
                         ...carrier,

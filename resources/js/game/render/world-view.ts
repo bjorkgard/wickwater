@@ -130,7 +130,7 @@ export async function createWorldView(
     // Few and small, so they stay as they are at any distance.
     const props = [water.stoneMesh(files), ...harborPosts(ground, files)];
     const flagMeshes = new FlagMeshes(ground, files);
-    const people = new People(ground);
+    const people = new People(ground, calm);
     const buildings = new Buildings(ground, files, flagMeshes.time);
     const roads = new RoadPicture(ground);
     // Uploaded and freed together with the scans.
@@ -343,7 +343,7 @@ export async function createWorldView(
         plants.update(camera.position, now);
         picking.update();
         preview.update(camera.position);
-        people.update(now);
+        people.update(camera.position, now);
         look.render();
         stats.frames++;
         stats.drawCalls = renderer.info.render.calls;

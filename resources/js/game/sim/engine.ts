@@ -82,6 +82,8 @@ export interface Game {
     orders: Order[][];
     /** Everyone on the roads. New at every change, like the two that follow. */
     carriers: Carrier[];
+    /** The number of the carrier who is called next, whoever calls him. */
+    nextId: number;
     /** The work on each road that is no donkey road, by its middle. */
     shifts: Map<number, Shift>;
     /** What lies at flags. */
@@ -137,6 +139,7 @@ export function createGame(seed: number, map: GameMap): Game {
         stocks: map.starts.map(startingStock),
         orders: map.starts.map(() => []),
         carriers: [],
+        nextId: 0,
         shifts: new Map(),
         goods: [],
         delivered: map.starts.map(() => new Int32Array(KINDS.length)),
@@ -418,6 +421,7 @@ export function hash(game: Game): number {
 
     add(carriers.length);
 
+    // Without `id` and `nextId`: no rule needs them, and equal states may differ in them.
     for (const {
         kind,
         player,

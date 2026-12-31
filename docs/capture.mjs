@@ -19,9 +19,10 @@ const SHOTS = [
 // headquarters: close to its front.
 // road: a built road between two flags, and a planned one that goes on from there.
 // carriers: two of them bring goods from the headquarters along two roads.
+// wide: from farther away, so the valley around them is seen too.
 // busy: a road with so many goods that a donkey helps, beside one like all others.
 const GAME_SHOTS = [
-    { file: 'game-valley', query: '' },
+    { file: 'game-valley', query: '', carriers: true, wide: true },
     { file: 'game-grounds', query: '?map=grounds', far: true },
     { file: 'game-road', query: '', road: true },
     { file: 'game-headquarters', query: '', headquarters: true },
@@ -146,7 +147,7 @@ try {
         ]);
     }
 
-    // The game itself, as it opens. The buttons under it are left out.
+    // The game itself. The buttons under it are left out.
     if (gameShots.length) {
         await serve(
             8014,
@@ -162,6 +163,7 @@ try {
         road = false,
         headquarters = false,
         carriers = false,
+        wide = false,
         busy = false,
     } of gameShots) {
         await page.goto(GAME + query);
@@ -268,7 +270,7 @@ try {
                 await flag(1, 2).press('Enter');
                 await build(...Array(4).fill(southWest), 'South-east');
             } else {
-                await build(southWest, southWest, 'South-east');
+                await build(southWest, southWest, southWest);
                 await press('Build road');
                 await build('West', ...Array(7).fill(southWest));
             }
@@ -295,7 +297,8 @@ try {
 
             const sent = Number(await page.getByTestId('tick').innerText());
             await press('Normal speed');
-            // By then both carry something, and two goods lie at the flag between them.
+            // By then both carry something, two goods lie at the flag between them, and
+            // nobody hides anyone else, or is hidden by a flag.
             // On the busy road the carrier and his donkey have just taken their loads.
             await page.waitForFunction(
                 (tick) =>
@@ -303,7 +306,7 @@ try {
                         document.querySelector('[data-testid="tick"]')
                             .innerText,
                     ) >= tick,
-                sent + (busy ? 735 : 558),
+                sent + (busy ? 735 : 540),
                 { timeout: 120_000 },
             );
             await press('Pause');
@@ -312,7 +315,7 @@ try {
             await page.waitForTimeout(700);
             await page.mouse.move(800, 390);
 
-            for (let turn = 0; turn < 12; turn++) {
+            for (let turn = 0; turn < (wide ? 4 : 12); turn++) {
                 await page.mouse.wheel(0, -400);
                 await page.waitForTimeout(100);
             }
@@ -320,7 +323,7 @@ try {
             // The view aims at the ground, so go on until the people are near.
             await page.locator('canvas').focus();
 
-            for (let i = 0; i < 14; i++) {
+            for (let i = 0; !wide && i < 14; i++) {
                 await page.keyboard.press('ArrowUp');
             }
 

@@ -69,6 +69,11 @@ export interface Order extends Good {
  * donkey road has two: a man and a donkey.
  */
 export interface Carrier {
+    /**
+     * His from the door of the headquarters until he is home, and then nobody's.
+     * Only the drawing needs it, to find him again.
+     */
+    id: number;
     /** What he is in the stock, by its place in `KINDS`: a helper or a donkey. */
     kind: number;
     player: number;
@@ -117,9 +122,17 @@ interface Way {
     back: number;
 }
 
+/** The cheapest walk to somewhere, and the lowest first node of equal ones. */
+interface Walk {
+    ticks: number;
+    next: number;
+}
+
 /** What is known about all roads, until one of them changes. */
 interface Ways {
     from: Map<number, Way[]>;
+    /** For each flag from which someone walked, the walks to every other one. */
+    walks: Map<number, Map<number, Walk>>;
     /** For each target, the least ticks from every flag, however busy roads are. */
     least: Map<number, Map<number, number>>;
 }
@@ -137,10 +150,7 @@ interface Reached {
 type Chooser = (at: number, target: number, own?: number) => number;
 
 // All follow from their key, so they are no part of the game.
-const knownRoads = new WeakMap<
-    Flags,
-    { roads: Roads; list: Map<number, Road> }
->();
+const knownRoads = new WeakMap<Flags, WeakMap<Roads, Map<number, Road>>>();
 const knownWays = new WeakMap<Map<number, Road>, Ways>();
 const knownStaff = new WeakMap<Carrier[], Map<number, Carrier>>();
 // shortcut: found once for each map, like the land in headquarters.ts.
@@ -149,10 +159,10 @@ const knownLand = new WeakMap<GameMap, Map<number, number>[]>();
 /** Every road by its middle, the lowest number first. */
 export function roadsOf(network: Network): Map<number, Road> {
     const { map, flags, roads } = network;
-    const known = knownRoads.get(flags);
+    const known = knownRoads.get(flags)?.get(roads);
 
-    if (known?.roads === roads) {
-        return known.list;
+    if (known) {
+        return known;
     }
 
     const found: Road[] = [];
@@ -176,9 +186,15 @@ export function roadsOf(network: Network): Map<number, Road> {
 
     found.sort((a, b) => a.middle - b.middle);
     const list = new Map(found.map((road) => [road.middle, road]));
-    knownRoads.set(flags, { roads, list });
+    knowRoads(network, list);
 
     return list;
+}
+
+/** The picture asks for the roads before and after a change in turn. */
+function knowRoads({ flags, roads }: Network, list: Map<number, Road>): void {
+    const known = knownRoads.get(flags) ?? new WeakMap();
+    knownRoads.set(flags, known.set(roads, list));
 }
 
 function roadsOfPlayer(network: Network, player: number): Road[] {
@@ -249,17 +265,77 @@ function stepToward(
     return least === Infinity ? -1 : best;
 }
 
-/** The next node for someone who walks along these roads, or -1. */
-function stepAlong(
-    map: GameMap,
-    roads: Road[],
-    from: number,
-    goals: number[],
-): number {
-    const beside = besideOn(roads);
-    const cost = (a: number, b: number) => walkingTicks(map, a, b);
+/** The next node for someone who walks along roads to one of these flags, or -1. */
+function stepAlong(network: Network, from: number, goals: number[]): number {
+    const { map, flags } = network;
+    const ways = waysOf(network);
+    let best: Walk = { ticks: Infinity, next: -1 };
+    const look = (walk: Walk) => {
+        best = isShorter(walk, best) ? walk : best;
+    };
 
-    return stepToward(from, ticksTo(goals, beside, cost), beside, cost);
+    if (flags[from] !== -1) {
+        const walks = walksFrom(ways, from);
+        goals.forEach((goal) => look(walks.get(goal) ?? best));
+
+        return best.next;
+    }
+
+    // Both ways out of the middle of a road.
+    for (const steps of roadsAt(network, from)) {
+        const nodes = nodesAlong(map.size, from, steps);
+        const walks = walksFrom(ways, nodes[steps.length]);
+
+        for (const goal of goals) {
+            const onward = walks.get(goal)?.ticks ?? Infinity;
+            look({ ticks: ticksAlong(map, nodes) + onward, next: nodes[1] });
+        }
+    }
+
+    return best.next;
+}
+
+/** The cheapest walk along roads from this flag to every flag. No way: left out. */
+function walksFrom({ from, walks }: Ways, start: number): Map<number, Walk> {
+    const known = walks.get(start);
+
+    if (known) {
+        return known;
+    }
+
+    const found = new Map([[start, { ticks: 0, next: -1 }]]);
+    const open = [start];
+
+    // The list grows on the way, as in `ticksTo`.
+    for (const flag of open) {
+        const { ticks, next } = found.get(flag)!;
+
+        for (const way of from.get(flag) ?? []) {
+            const walk = {
+                ticks: ticks + way.ticks,
+                next: flag === start ? way.next : next,
+            };
+
+            if (isShorter(walk, found.get(way.to))) {
+                found.set(way.to, walk);
+                open.push(way.to);
+            }
+        }
+    }
+
+    walks.set(start, found);
+
+    return found;
+}
+
+function isShorter(a: Walk, b?: Walk): boolean {
+    return !b || (a.ticks - b.ticks || a.next - b.next) < 0;
+}
+
+function ticksAlong(map: GameMap, nodes: number[]): number {
+    return nodes
+        .slice(1)
+        .reduce((sum, node, i) => sum + walkingTicks(map, nodes[i], node), 0);
 }
 
 /** The next node over land for someone who walks to his headquarters. */
@@ -302,15 +378,8 @@ function waysOf(network: Network): Ways {
         return known;
     }
 
+    const { map } = network;
     const from = new Map<number, Way[]>();
-    const ticksAlong = (nodes: number[]) =>
-        nodes
-            .slice(1)
-            .reduce(
-                (sum, node, i) =>
-                    sum + walkingTicks(network.map, nodes[i], node),
-                0,
-            );
 
     for (const { nodes, middle } of roads.values()) {
         const turned = nodes.toReversed();
@@ -323,14 +392,14 @@ function waysOf(network: Network): Ways {
                 road: middle,
                 to: other[0],
                 next: along[1],
-                ticks: ticksAlong(along),
-                back: ticksAlong(other),
+                ticks: ticksAlong(map, along),
+                back: ticksAlong(map, other),
             };
             from.set(along[0], [...(from.get(along[0]) ?? []), way]);
         }
     }
 
-    const ways = { from, least: new Map() };
+    const ways = { from, walks: new Map(), least: new Map() };
     knownWays.set(roads, ways);
 
     return ways;
@@ -493,7 +562,7 @@ function compareGoods(a: WaitingGood, b: WaitingGood): number {
     );
 }
 
-/** The order in which carriers act. Equal ones cannot be told apart. */
+/** The order in which carriers act. Equal ones differ only in `id`, which no rule sees. */
 function compareCarriers(a: Carrier, b: Carrier): number {
     return (
         a.road - b.road ||
@@ -552,8 +621,7 @@ export function adaptTraffic(game: Game, before: Network): void {
 
         if (
             !own ||
-            (!own.nodes.includes(to) &&
-                stepAlong(map, roadsOfPlayer(game, player), to, ends) === -1)
+            (!own.nodes.includes(to) && stepAlong(game, to, ends) === -1)
         ) {
             return { ...carrier, load, road: -1, goal: -1 };
         }
@@ -629,7 +697,7 @@ function markRoad(game: Game, { nodes }: Road, isDonkeys: boolean): void {
     const list = roadsOf(game);
     game.roads = withDonkeyRoad(game.roads, nodes, isDonkeys);
     // The roads are the same, so all that is known about them stays.
-    knownRoads.set(game.flags, { roads: game.roads, list });
+    knowRoads(game, list);
 }
 
 /**
@@ -659,6 +727,7 @@ function callCarriers(game: Game, player: number): void {
             }
 
             called.push({
+                id: game.nextId++,
                 kind,
                 player,
                 road: middle,
@@ -891,9 +960,7 @@ function act(game: Game, carrier: Carrier, other?: Carrier): Carrier | null {
     const place = nodes.indexOf(at);
 
     if (place === -1) {
-        const roads = roadsOfPlayer(game, player);
-
-        return step(stepAlong(map, roads, at, ends));
+        return step(stepAlong(game, at, ends));
     }
 
     const toward = (node: number, change?: Partial<Carrier>) =>
