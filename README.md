@@ -83,7 +83,7 @@ _An old beacon, lit. Reaching one and lighting it is the goal of most chapters. 
 - Accounts from the Laravel React starter kit: registration, login, email verification, password
   reset, two-factor authentication, passkeys and settings pages.
 - The realtime connection between Laravel Reverb and Laravel Echo.
-- One command that runs all checks, and continuous integration that runs it.
+- One command that runs all checks, and continuous integration that runs the same checks.
 - An approved [art direction](docs/art-direction.md), and a moving 3D sample of the four peoples and an
   old beacon.
 

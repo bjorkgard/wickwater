@@ -710,14 +710,11 @@ const roadParts = (page: Page) => {
     };
 };
 
-test('a road is planned, given up, built and removed with the mouse', async ({
-    page,
-}) => {
+test('a road is planned and given up with the mouse', async ({ page }) => {
     await openValley(page);
-    const { button, spotSays, roadSays } = roadParts(page);
+    const { button, roadSays } = roadParts(page);
     const flag = [110, 165] as const;
     const end = [60, 105] as const;
-    const size = await page.locator('canvas').boundingBox();
 
     await page.mouse.click(...flag);
     await button('Place flag').click();
@@ -755,8 +752,20 @@ test('a road is planned, given up, built and removed with the mouse', async ({
     await patiently(roadSays).toBeHidden();
     await expect(pickedNode(page)).toHaveText(start);
     await expect(button('Remove road')).toBeHidden();
+});
 
+test('a road is built and removed with the mouse', async ({ page }) => {
+    await openValley(page);
+    const { button, spotSays, roadSays } = roadParts(page);
+    const flag = [110, 165] as const;
+    const end = [60, 105] as const;
+    const size = await page.locator('canvas').boundingBox();
+
+    await page.mouse.click(...flag);
+    await button('Place flag').click();
     await button('Build road').click();
+    await patiently(roadSays).toHaveText('Choose where the road ends');
+    const start = await pickedNode(page).innerText();
     await frames(page, 3);
     await page.mouse.move(...end);
     await patiently(roadSays).toHaveText('Road of 5 steps');
@@ -860,9 +869,7 @@ test('a road is planned, given up and built with the keyboard alone', async ({
 test.describe('on a touch screen', () => {
     test.use({ hasTouch: true });
 
-    test('a road is planned, given up and built with a finger', async ({
-        page,
-    }) => {
+    test('a road is planned and given up with a finger', async ({ page }) => {
         await openValley(page);
         const { button, roadSays } = roadParts(page);
         await page.touchscreen.tap(60, 127);
@@ -883,10 +890,16 @@ test.describe('on a touch screen', () => {
         await button('Cancel').tap();
         await patiently(roadSays).toBeHidden();
         await expect(pickedNode(page)).toHaveText(start);
+    });
 
-        await page.waitForTimeout(600);
+    test('a road is built with a finger', async ({ page }) => {
+        await openValley(page);
+        const { button, roadSays } = roadParts(page);
+        await page.touchscreen.tap(60, 127);
+        await button('Place flag').tap();
         await button('Build road').tap();
         await patiently(roadSays).toHaveText('Choose where the road ends');
+        const start = await pickedNode(page).innerText();
         await frames(page, 3);
         await page.touchscreen.tap(240, 53);
         await patiently(roadSays).toHaveText('Water is in the way');

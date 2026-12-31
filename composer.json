@@ -62,14 +62,17 @@
             "pint --parallel --test"
         ],
         "ci:check": [
+            "@ci:check:without-browser",
+            "npm run test:e2e"
+        ],
+        "ci:check:without-browser": [
             "Composer\\Config::disableProcessTimeout",
             "npm run check",
             "npm run lint",
             "npm run types:check",
             "npm run test",
             "@test",
-            "npm run build",
-            "npm run test:e2e"
+            "npm run build"
         ],
         "types:check": [
             "phpstan analyse --memory-limit=1G"
