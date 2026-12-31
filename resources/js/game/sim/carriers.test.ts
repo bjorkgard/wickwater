@@ -1524,16 +1524,20 @@ describe('a donkey', () => {
         });
     const both = (play: Play) => [play.carrier(middle)!, play.donkey(middle)!];
 
-    it('goes for the next good, never for the one the carrier is on his way to', () => {
-        const goTo = (...flags: number[]) =>
-            both(lie(rested(), ...flags).run(1)).map(({ to }) => to - middle);
+    it.each([
+        ['at home', [HOME], [-1, 0]],
+        ['at the target', [target], [1, 0]],
+        ['at home, then at the target', [HOME, target], [-1, 1]],
+        ['at the target, then at home', [target, HOME], [1, -1]],
+        ['twice at home, then at the target', [HOME, HOME, target], [-1, -1]],
+    ])(
+        'goes for the next good, never for the one the carrier is on his way to: %s',
+        (_, flags, ways) => {
+            const pair = both(lie(rested(), ...flags).run(1));
 
-        expect(goTo(HOME)).toEqual([-1, 0]);
-        expect(goTo(target)).toEqual([1, 0]);
-        expect(goTo(HOME, target)).toEqual([-1, 1]);
-        expect(goTo(target, HOME)).toEqual([1, -1]);
-        expect(goTo(HOME, HOME, target)).toEqual([-1, -1]);
-    });
+            expect(pair.map(({ to }) => to - middle)).toEqual(ways);
+        },
+    );
 
     it('goes for a good at the flag to which the carrier brings another one', () => {
         const play = lie(rested(), target);
