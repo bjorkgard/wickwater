@@ -7,7 +7,7 @@ with soldiers, and reach the old beacons that show the way on.
 The rules are in `docs/game-design.md` and the stories are in `docs/campaigns.md`. Tasks point to them
 instead of repeating them.
 
-Current version: **0.2.0**
+Current version: **0.3.0**
 
 ## How to use this file
 
