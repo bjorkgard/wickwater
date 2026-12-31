@@ -38,7 +38,12 @@ test.use({
     viewport: { width: 400, height: 500 },
     contextOptions: { reducedMotion: 'reduce' },
     launchOptions: {
-        args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+        args: [
+            '--use-angle=swiftshader',
+            '--enable-unsafe-swiftshader',
+            // Below about 5 frames per second Chromium loses a key that scrolls smoothly.
+            '--disable-smooth-scrolling',
+        ],
     },
 });
 test.describe.configure({ timeout: 300_000 });
@@ -553,6 +558,8 @@ for (const { width, height, isPlanning } of [
             await patiently(last).toBeInViewport({ ratio: 1 });
             await page.keyboard.press('Home');
             await patiently(first).toBeInViewport({ ratio: 1 });
+            // A swipe starts from where the last drawn frame stood.
+            await frames(page, 3);
 
             const box = (await table.boundingBox())!;
             const session = await page.context().newCDPSession(page);
