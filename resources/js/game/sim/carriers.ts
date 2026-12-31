@@ -16,6 +16,12 @@ const PATIENCE = 100;
 /** Ticks that a walker over land goes round to miss a tree, a stone or a wall. */
 const DETOUR = 200;
 
+/** Ticks that a good adds to a road by waiting for it, for those that choose. */
+const QUEUE_TICKS = 40;
+
+/** Ticks that a road costs more while its carrier is still on his way to it. */
+const COMING_TICKS = 1000;
+
 /** One good that is on its way. */
 export interface Good {
     /** Its place in `KINDS`. */
@@ -65,11 +71,43 @@ interface Road {
     middle: number;
 }
 
-// Both follow from their key, so they are no part of the game.
+/** A road as seen from one of its flags. */
+interface Way {
+    road: number;
+    to: number;
+    /** The first node after the flag. Of equal ways the lowest one wins. */
+    next: number;
+    ticks: number;
+    /** What the same road takes from its other end. */
+    back: number;
+}
+
+/** What is known about all roads, until one of them changes. */
+interface Ways {
+    from: Map<number, Way[]>;
+    /** For each target, the least ticks from every flag, however busy roads are. */
+    least: Map<number, Map<number, number>>;
+}
+
+/** A flag that a search has reached. */
+interface Reached {
+    flag: number;
+    first: Way;
+    ticks: number;
+    /** With the least that is still to come. */
+    total: number;
+}
+
+/** Finds the road that a good takes next. `own` is the one it waits for now. */
+type Chooser = (at: number, target: number, own?: number) => number;
+
+// All follow from their key, so they are no part of the game.
 const knownRoads = new WeakMap<
     Flags,
     { roads: Roads; list: Map<number, Road> }
 >();
+const knownWays = new WeakMap<Map<number, Road>, Ways>();
+const knownStaff = new WeakMap<Carrier[], Map<number, Carrier>>();
 // shortcut: found once for each map, like the land in headquarters.ts.
 const knownLand = new WeakMap<GameMap, Map<number, number>[]>();
 
@@ -221,37 +259,170 @@ function homeFlag({ map }: Network, player: number): number {
     return flagOf(map.size, map.starts[player]);
 }
 
+function waysOf(network: Network): Ways {
+    const roads = roadsOf(network);
+    const known = knownWays.get(roads);
+
+    if (known) {
+        return known;
+    }
+
+    const from = new Map<number, Way[]>();
+    const ticksAlong = (nodes: number[]) =>
+        nodes
+            .slice(1)
+            .reduce(
+                (sum, node, i) =>
+                    sum + walkingTicks(network.map, nodes[i], node),
+                0,
+            );
+
+    for (const { nodes, middle } of roads.values()) {
+        const turned = nodes.toReversed();
+
+        for (const [along, other] of [
+            [nodes, turned],
+            [turned, nodes],
+        ]) {
+            const way: Way = {
+                road: middle,
+                to: other[0],
+                next: along[1],
+                ticks: ticksAlong(along),
+                back: ticksAlong(other),
+            };
+            from.set(along[0], [...(from.get(along[0]) ?? []), way]);
+        }
+    }
+
+    const ways = { from, least: new Map() };
+    knownWays.set(roads, ways);
+
+    return ways;
+}
+
+/** The least walking ticks from every flag to this one. No way: left out. */
+function leastTo({ from, least }: Ways, target: number): Map<number, number> {
+    const known = least.get(target);
+
+    if (known) {
+        return known;
+    }
+
+    const ticks = new Map([[target, 0]]);
+    const open = [target];
+
+    // The list grows on the way, as in `ticksTo`.
+    for (const flag of open) {
+        for (const { to, back } of from.get(flag) ?? []) {
+            const total = ticks.get(flag)! + back;
+
+            if (total < (ticks.get(to) ?? Infinity)) {
+                ticks.set(to, total);
+                open.push(to);
+            }
+        }
+    }
+
+    least.set(target, ticks);
+
+    return ticks;
+}
+
+/** The carrier of each road that has one. */
+function staffOf(carriers: Carrier[]): Map<number, Carrier> {
+    const known =
+        knownStaff.get(carriers) ??
+        new Map(carriers.map((carrier) => [carrier.road, carrier]));
+    knownStaff.set(carriers, known);
+
+    return known;
+}
+
+/** Whether he has not stepped onto his road yet. */
+function isComing({ nodes }: Road, { from }: Carrier): boolean {
+    return !nodes.includes(from);
+}
+
 /**
- * Finds the road that goods of this player take next. Only a road with a carrier
- * is a way, also while he is still coming.
+ * Finds the first road of the cheapest way for goods as they lie now. Only a road
+ * with a carrier is a way, also while he is still coming.
  */
-function nextRoadFor(
-    game: Game,
-    player: number,
-): (at: number, target: number) => number {
-    const { map } = game;
-    const staffed = new Set(game.carriers.map(({ road }) => road));
-    const roads = roadsOfPlayer(game, player).filter(({ middle }) =>
-        staffed.has(middle),
-    );
-    const beside = besideOn(roads);
-    const cost = (a: number, b: number) => walkingTicks(map, a, b);
-    const found = new Map<number, Map<number, number>>();
+function chooser(game: Game): Chooser {
+    const roads = roadsOf(game);
+    const ways = waysOf(game);
+    const staff = staffOf(game.carriers);
+    const queues = new Map<number, number>();
+    const queueAt = (flag: number, road: number) =>
+        flag * game.flags.length + road;
 
-    return (at, target) => {
-        const ticks = found.get(target) ?? ticksTo([target], beside, cost);
-        found.set(target, ticks);
-        const next = at === target ? -1 : stepToward(at, ticks, beside, cost);
+    for (const { at, road } of game.goods) {
+        const queue = queueAt(at, road);
+        queues.set(queue, (queues.get(queue) ?? 0) + 1);
+    }
 
-        // Next to a flag there is always the middle of a road.
-        return roads.find(({ nodes }) => nodes.includes(next))?.middle ?? -1;
+    const cost = (flag: number, { road, ticks }: Way) => {
+        const carrier = staff.get(road);
+
+        return carrier
+            ? ticks +
+                  (queues.get(queueAt(flag, road)) ?? 0) * QUEUE_TICKS +
+                  (isComing(roads.get(road)!, carrier) ? COMING_TICKS : 0)
+            : Infinity;
     };
+
+    return (at, target, own) => {
+        if (at === target) {
+            return -1;
+        }
+
+        // A* search. The flag with the least total is looked at first, and of
+        // equal ones that with the lowest first node.
+        const least = leastTo(ways, target);
+        const reached = new Map<number, Reached>();
+        const open: Reached[] = [];
+        const reach = (flag: number, first: Way, ticks: number) => {
+            const total = ticks + (least.get(flag) ?? Infinity);
+            const next = { flag, first, ticks, total };
+            const known = reached.get(flag);
+
+            if (total < Infinity && (!known || isBefore(next, known))) {
+                reached.set(flag, next);
+                open.push(next);
+            }
+        };
+
+        for (const way of ways.from.get(at) ?? []) {
+            // No good is in its own way.
+            const less = way.road === own ? QUEUE_TICKS : 0;
+            reach(way.to, way, cost(at, way) - less);
+        }
+
+        while (open.length > 0) {
+            const best = open.reduce((a, b) => (isBefore(b, a) ? b : a));
+            open.splice(open.indexOf(best), 1);
+
+            if (best.flag === target) {
+                return best.first.road;
+            }
+
+            for (const way of ways.from.get(best.flag)!) {
+                reach(way.to, best.first, best.ticks + cost(best.flag, way));
+            }
+        }
+
+        return -1;
+    };
+}
+
+function isBefore(a: Reached, b: Reached): boolean {
+    return (a.total - b.total || a.first.next - b.first.next) < 0;
 }
 
 /** Puts a new good on the way. It leaves when it can. */
 export function order(game: Game, player: number, good: Good): void {
     const home = homeFlag(game, player);
-    const road = nextRoadFor(game, player)(home, good.target);
+    const road = chooser(game)(home, good.target);
     const { kind, target } = good;
 
     game.orders = game.orders.with(player, [
@@ -278,7 +449,8 @@ function compareGoods(a: WaitingGood, b: WaitingGood): number {
         a.since - b.since ||
         a.at - b.at ||
         a.kind - b.kind ||
-        a.target - b.target
+        a.target - b.target ||
+        a.road - b.road
     );
 }
 
@@ -297,7 +469,7 @@ function compareCarriers(a: Carrier, b: Carrier): number {
 
 function putDown(game: Game, player: number, at: number, good: Good): void {
     const { kind, target } = good;
-    const road = nextRoadFor(game, player)(at, target);
+    const road = chooser(game)(at, target);
 
     game.goods = [
         ...game.goods,
@@ -406,24 +578,40 @@ function callCarriers(game: Game, player: number): void {
 
     game.carriers = game.carriers.toSorted(compareCarriers);
 
-    const next = nextRoadFor(game, player);
-    const goods = game.goods.map((good) =>
-        good.player === player
-            ? { ...good, road: next(good.at, good.target) }
-            : good,
-    );
-    // At the headquarters a good without a way would only take up room.
-    const isStuck = ({ at, road }: WaitingGood) => at === home && road === -1;
+    chooseAgain(game, player);
+}
+
+/** One good after the other, so each knows what those before it have chosen. */
+function chooseAgain(game: Game, player: number): void {
+    const home = homeFlag(game, player);
+    let choose = chooser(game);
+
+    game.goods.forEach((good, i) => {
+        if (good.player !== player) {
+            return;
+        }
+
+        const road = choose(good.at, good.target, good.road);
+
+        if (road !== good.road) {
+            game.goods = game.goods.with(i, { ...good, road });
+            choose = chooser(game);
+        }
+    });
 
     game.orders = game.orders.with(
         player,
         game.orders[player].map((good) => ({
             ...good,
-            road: next(home, good.target),
+            road: choose(home, good.target),
         })),
     );
-    game.goods = goods.filter((good) => !isStuck(good));
-    goods.filter(isStuck).forEach((good) => takeIn(game, player, good));
+
+    // At the headquarters a good without a way would only take up room.
+    const isStuck = ({ at, road }: WaitingGood) => at === home && road === -1;
+    const stuck = game.goods.filter(isStuck);
+    game.goods = game.goods.filter((good) => !isStuck(good)).sort(compareGoods);
+    stuck.forEach((good) => takeIn(game, player, good));
 }
 
 /** Every node to which roads lead from the headquarters of this player. */
@@ -441,16 +629,16 @@ export function staffing(
     carriers: Carrier[],
     node: number,
 ): 'staffed' | 'waiting' | 'unreachable' {
-    const { player, nodes, middle } = [...roadsOf(network).values()].find(
-        (road) => road.nodes.includes(node),
+    const own = [...roadsOf(network).values()].find((road) =>
+        road.nodes.includes(node),
     )!;
-    const carrier = carriers.find(({ road }) => road === middle);
+    const carrier = carriers.find(({ road }) => road === own.middle);
 
-    if (carrier && nodes.includes(carrier.from)) {
+    if (carrier && !isComing(own, carrier)) {
         return 'staffed';
     }
 
-    return carrier || reachedBy(network, player).has(node)
+    return carrier || reachedBy(network, own.player).has(node)
         ? 'waiting'
         : 'unreachable';
 }
@@ -482,7 +670,8 @@ function isDue({ tick, goods }: Game, carrier: Carrier): boolean {
 
 function moveCarriers(game: Game): void {
     const carriers: Carrier[] = [];
-    const returned = new Set<number>();
+    // Players of whom someone came home or stepped onto his road.
+    const changed = new Set<number>();
     let hasChanged = false;
 
     for (const carrier of game.carriers) {
@@ -491,15 +680,19 @@ function moveCarriers(game: Game): void {
 
         if (next) {
             carriers.push(next);
-        } else {
-            returned.add(carrier.player);
+        }
+
+        const own = roadsOf(game).get(carrier.road);
+
+        if (!next || (own && isComing(own, carrier) && !isComing(own, next))) {
+            changed.add(carrier.player);
         }
     }
 
     if (hasChanged) {
         game.carriers = carriers.sort(compareCarriers);
-        // Someone may have waited for a helper.
-        returned.forEach((player) => callCarriers(game, player));
+        // A road may have waited for a helper, and goods for its carrier.
+        changed.forEach((player) => callCarriers(game, player));
     }
 }
 
@@ -552,7 +745,13 @@ function act(game: Game, carrier: Carrier): Carrier | null {
     const here = wanted.find((good) => good.at === at);
 
     if (load) {
-        const isFull = load.target !== at && goodsAt(game, at) >= FLAG_ROOM;
+        const isThere = load.target === at;
+        // At the headquarters a good without a way goes inside.
+        const isStuck =
+            !isThere &&
+            at === homeFlag(game, player) &&
+            chooser(game)(at, load.target) === -1;
+        const isFull = !isThere && !isStuck && goodsAt(game, at) >= FLAG_ROOM;
         const isPatient = from !== at || game.tick < start + ticks;
 
         if (isFull && !here && isPatient) {
@@ -561,7 +760,9 @@ function act(game: Game, carrier: Carrier): Carrier | null {
                 : { ...carrier, from: at, start: game.tick, ticks: PATIENCE };
         }
 
-        if (load.target === at) {
+        if (isStuck) {
+            takeIn(game, player, load);
+        } else if (isThere) {
             deliver(game, player, load);
         } else {
             putDown(game, player, at, load);

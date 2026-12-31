@@ -116,7 +116,7 @@ Current version: **0.2.0**
       Done when: a new game starts with a working headquarters, and its starting stock is written in `docs/game-design.md`.
 - [x] **0.3.6** Assign one carrier to each road section and hand goods over at flags.
       Done when: goods travel across several sections to the right place.
-- [ ] **0.3.7** Route goods by travel cost and reroute when a road is removed.
+- [x] **0.3.7** Route goods by travel cost and reroute when a road is removed.
       Done when: no goods are lost or stuck in a 50,000-tick random road test.
 - [ ] **0.3.8** Show congestion and add a donkey to busy roads as a second carrier.
       Done when: a crowded road visibly speeds up after it gets its donkey.

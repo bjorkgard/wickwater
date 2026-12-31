@@ -4,7 +4,7 @@ import type { Command, CommandRefused, Game } from './engine';
 import { KINDS, startingStock } from './goods';
 import type { Kind } from './goods';
 import { flagOf } from './headquarters';
-import { REPLAY, REPLAY_HASH } from './replay';
+import { REPLAY, REPLAY_HASH, REROUTED } from './replay';
 import { LONGEST_ROAD, roadsAt } from './roads';
 import { testValley } from './test-valley';
 
@@ -56,6 +56,19 @@ describe('10,000 ticks', () => {
         expect(hash(play(seed, commands, ticks))).toBe(REPLAY_HASH);
     });
 
+    it('make goods share two ways, and change to the other when one goes', () => {
+        const waysAt = (tick: number) =>
+            play(seed, commands, tick)
+                .goods.filter(({ at }) => at === ownFlags[0])
+                .map(({ road }) => road);
+        const [before, after] = [waysAt(REROUTED), waysAt(REROUTED + 1)];
+
+        expect(new Set(before).size).toBe(2);
+        expect(after).toHaveLength(before.length);
+        expect(new Set(after).size).toBe(1);
+        expect(before).toContain(after[0]);
+    });
+
     it('leave the roads that the replay means to build', () => {
         const events: CommandRefused[] = [];
         const game = play(seed, commands, ticks, events);
@@ -73,7 +86,7 @@ describe('10,000 ticks', () => {
             [[6, 1, 2]],
             [[6, 5]],
             [
-                [3, 3, 2],
+                [4, 3, 3, 3, 3, 2],
                 [6, 6, 6, 1],
             ],
         ]);
@@ -93,7 +106,7 @@ describe('10,000 ticks', () => {
             [
                 ['logs', 1],
                 ['boards', 2],
-                ['stone', 1],
+                ['stone', 5],
                 ['coal', 1],
             ],
             [

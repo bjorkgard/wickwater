@@ -719,6 +719,397 @@ describe('when a flag splits a road', () => {
     );
 });
 
+/**
+ * Two roads from the headquarters' flag to one target: straight on in 80 ticks,
+ * or round through the south in 160. A bump makes its road one tick longer.
+ */
+describe('the cost of a way', () => {
+    const target = HOME + 4;
+    const straight = HOME + 2;
+    const across = [EAST, EAST, EAST, EAST];
+    const bumpOnStraight = HOME + 1;
+    const bumpOnRound = at(63, 61);
+    const twoWays = (bump: number | null, round = [2, 3, ...across, 5, 6]) =>
+        new Play((map) => {
+            if (bump !== null) {
+                map.height[bump]++;
+            }
+        })
+            .road(HOME, ...round)
+            .run(700)
+            .road(HOME, ...across);
+    /** Which goods at the headquarters' flag take the straight road. */
+    const areStraight = (play: Play) =>
+        play.lying(HOME).map(({ road }) => road === straight);
+
+    it.each([
+        ['cheaper by one tick', bumpOnStraight, 2],
+        ['as dear', null, 3],
+        ['dearer by one tick', bumpOnRound, 3],
+    ])(
+        'counts 40 ticks for each waiting good: the other way is %s',
+        (_, bump, onStraight) => {
+            const play = twoWays(bump).run(200).send(target, 'boards', 3);
+            play.run(1);
+
+            // The third one finds two before it, which is 80 ticks.
+            expect(play.refused).toEqual([]);
+            expect(areStraight(play).filter(Boolean)).toHaveLength(onStraight);
+            expect(play.lying(HOME)).toHaveLength(3);
+            play.until(() => play.delivered() === 3);
+        },
+    );
+
+    it('counts goods only where they enter the road', () => {
+        const play = twoWays(null)
+            .run(200)
+            .set((game) => {
+                const good = { player: 0, kind: 1, target: HOME };
+                game.goods = Array.from({ length: 8 }, () => ({
+                    ...good,
+                    at: target,
+                    since: game.tick,
+                    road: straight,
+                }));
+            })
+            .send(target)
+            .run(1);
+
+        expect(areStraight(play)).toEqual([true]);
+    });
+
+    it('counts goods that wait at flags further on', () => {
+        const middle = HOME + 6;
+        const end = HOME + 8;
+        const play = twoWays(null)
+            .run(200)
+            // On from the target, and past it: 120 ticks more than through it.
+            .road(target, EAST, EAST, EAST, EAST)
+            .run(1)
+            .road(HOME, 3, 3, 3, ...Array<number>(8).fill(EAST), 6, 6, 6)
+            .run(1000);
+        expect(play.refused).toEqual([]);
+        const past = play.game.carriers.find(
+            ({ road }) =>
+                ![straight, middle].includes(road) && road > at(64, 0),
+        )!.road;
+        const wait = (count: number) =>
+            play.set((game) => {
+                game.goods = Array.from({ length: count }, () => ({
+                    player: 0,
+                    kind: 1,
+                    target: end,
+                    at: target,
+                    since: game.tick,
+                    road: middle,
+                }));
+            });
+
+        // 160 ticks through the target, 280 past it: three goods are 120.
+        wait(3).send(end, 'stone').run(1);
+        expect(play.lying(HOME)).toMatchObject([{ road: straight }]);
+        play.until(() => play.delivered('stone') === 1).run(1000);
+        wait(4).send(end, 'stone').run(1);
+        expect(play.lying(HOME)).toMatchObject([{ road: past }]);
+    });
+
+    it.each([
+        ['cheaper by one tick', bumpOnStraight, false],
+        ['as dear', null, true],
+        ['dearer by one tick', bumpOnRound, true],
+    ])(
+        'counts 1,000 ticks while a carrier is on his way: the other way is %s',
+        (_, bump, isStraight) => {
+            const down = Array.from({ length: 25 }, (_, i) => (i % 2 ? 3 : 2));
+            const up = down.map((step) => step + 3).toReversed();
+            const play = twoWays(bump, [...down, ...across, ...up])
+                .send(target)
+                .run(1);
+
+            expect(play.refused).toEqual([]);
+            expect(play.game.carriers).toHaveLength(2);
+            expect(areStraight(play)).toEqual([isStraight]);
+
+            // He steps onto his road in tick 20, and the good chooses again.
+            play.run(18);
+            expect(areStraight(play)).toEqual([isStraight]);
+            play.run(1);
+            // In time to take it, or else he comes back for it.
+            const { from, load } = play.carrier(straight)!;
+            expect(from).toBe(HOME);
+            expect(load ? [true] : areStraight(play)).toEqual([true]);
+            play.until(() => play.delivered() === 1);
+        },
+    );
+
+    it('does not count the good that chooses', () => {
+        const play = twoWays(bumpOnStraight, [2, 2, EAST, EAST, 6, 6])
+            .run(200)
+            .send(target)
+            .run(1);
+        expect(areStraight(play)).toEqual([true]);
+
+        // 81 ticks against 120. With itself it would be 121.
+        play.give('flag', at(40, 40)).run(1);
+        expect(areStraight(play)).toEqual([true]);
+    });
+
+    it('counts the goods that have just chosen again', () => {
+        const play = new Play()
+            .road(HOME, ...across)
+            .run(200)
+            .send(target, 'boards', 6)
+            .run(1);
+        const roads = () => {
+            const isStraight = areStraight(play);
+            const onStraight = isStraight.filter(Boolean).length;
+
+            return [onStraight, isStraight.length - onStraight];
+        };
+        expect(roads()).toEqual([6, 0]);
+
+        // Once his carrier is there, the round way is 160 ticks, the straight 80.
+        play.road(HOME, 2, 3, ...across, 5, 6).run(1);
+        const round = play.game.carriers.find(
+            ({ road }) => road !== straight,
+        )!.road;
+        play.until(() => play.carrier(round)!.from === HOME);
+        expect(roads()).toEqual([4, 2]);
+    });
+
+    it('is not looked at again in each tick', () => {
+        const play = twoWays(null).run(200).send(target, 'boards', 4).run(1);
+        const onRound = () => areStraight(play).filter((is) => !is).length;
+        expect(onRound()).toBe(1);
+
+        // One leaves on the straight road, so it is as cheap now.
+        play.until(() => play.lying(HOME).length === 3).run(10);
+        expect(onRound()).toBe(1);
+        // Any change of the network makes them choose.
+        play.give('flag', at(40, 40)).run(1);
+        expect(onRound()).toBe(0);
+    });
+});
+
+describe('a cut road', () => {
+    // The board waits at the flag, or its carrier has it in his hands.
+    it.each([
+        ['waits for it', false],
+        ['is on it', true],
+    ])(
+        'does not stop or double a good that %s when there is another way',
+        (_, isCarried) => {
+            const target = HOME + 4;
+            const beyond = HOME + 8;
+            const play = new Play()
+                .road(HOME, EAST, EAST, EAST, EAST)
+                .run(1)
+                .road(HOME, 2, 3, EAST, EAST, EAST, EAST, 5, 6)
+                .run(1)
+                .road(target, EAST, EAST, EAST, EAST)
+                .run(500)
+                .send(target, 'logs')
+                .send(beyond, 'boards', 7)
+                .run(1);
+            const before = play.stock('logs') + 1;
+            const load = () => play.carrier(HOME + 2)?.load;
+
+            if (isCarried) {
+                play.until(() => load()?.kind === kind('logs'));
+            }
+
+            expect(
+                play.lying(HOME).filter(({ road }) => road === HOME + 2).length,
+            ).toBeGreaterThan(1);
+            play.give('unroad', HOME + 2);
+            play.until(
+                () => play.delivered('logs') + play.delivered() === 8,
+            ).run(2000);
+
+            expect(play.refused).toEqual([]);
+            expect(play.delivered('logs')).toBe(1);
+            expect(play.stock('logs')).toBe(before - 1);
+            expect(play.delivered()).toBe(7);
+            expect(play.game.goods).toEqual([]);
+        },
+    );
+
+    it('with eight goods at the headquarters does not stop another branch', () => {
+        const south = at(63, 60);
+        const play = new Play()
+            .road(HOME, EAST, EAST, EAST, EAST)
+            .run(1)
+            .road(HOME, 2, 3)
+            .run(200)
+            .send(HOME + 4, 'boards', 12)
+            .run(1);
+        expect(play.lying(HOME)).toHaveLength(FLAG_ROOM);
+
+        play.give('unroad', HOME + 2)
+            .send(south, 'stone')
+            .run(1);
+        expect(play.lying(HOME)).toMatchObject([{ target: south }]);
+        // He hears of it a tick later, walks to the flag and over the road.
+        play.run(1 + 20 + 40);
+        expect(play.delivered('stone')).toBe(1);
+        expect(play.stock('boards')).toBe(44);
+        expect(play.game.orders[0]).toHaveLength(12);
+    });
+
+    it.each([0, FLAG_ROOM])(
+        'beyond the headquarters sends goods inside at once, past %i others',
+        (others) => {
+            const west = HOME - 4;
+            const east = HOME + 4;
+            const south = at(81, 60);
+            const down = Array.from({ length: 20 }, (_, i) => (i % 2 ? 3 : 2));
+            const play = new Play()
+                .road(HOME, WEST, WEST, WEST, WEST)
+                .run(1)
+                .road(HOME, EAST, EAST, EAST, EAST)
+                .run(1)
+                .road(HOME, ...down)
+                .run(1000)
+                .set((game) => {
+                    game.goods = [
+                        {
+                            player: 0,
+                            kind: kind('boards'),
+                            target: east,
+                            at: west,
+                            since: game.tick,
+                            road: HOME - 2,
+                        },
+                    ];
+                })
+                .until((play) => play.carrier(HOME - 2)!.load !== null)
+                .send(south, 'stone', others)
+                .give('unroad', HOME + 2)
+                .run(79);
+            const lies = () => play.lying(HOME).filter((g) => g.kind === 1);
+            expect(play.refused).toEqual([]);
+            expect(play.lying(HOME)).toHaveLength(others);
+            expect(play.stock('boards')).toBe(44);
+
+            play.run(1);
+            expect(lies()).toEqual([]);
+            expect(play.stock('boards')).toBe(45);
+            expect(play.game.orders[0]).toMatchObject([
+                { target: east, road: -1 },
+            ]);
+
+            play.road(HOME, EAST, EAST, EAST, EAST);
+            play.until(() => play.delivered() === 1).run(1000);
+            expect(play.delivered()).toBe(1);
+            expect(play.stock('boards')).toBe(44);
+        },
+    );
+});
+
+describe('a delivery that waits for the last helper', () => {
+    it('finishes when a carrier comes home, without another change', () => {
+        const play = new Play();
+
+        // A long road in 26 parts, each with a side road to the south.
+        for (let i = 1; i <= HELPERS / 2; i++) {
+            play.road(HOME + i * 2 - 2, EAST, EAST);
+            play.road(HOME + i * 2, 2, 3);
+        }
+
+        const last = HOME + HELPERS + 2;
+        play.road(last - 2, EAST, EAST)
+            .send(last)
+            .run(1500);
+        expect(play.refused).toEqual([]);
+        expect(play.stock('helper')).toBe(0);
+        expect(play.game.carriers).toHaveLength(HELPERS);
+        expect(play.carrier(last - 1)).toBeUndefined();
+        expect(play.game.orders[0]).toMatchObject([{ road: -1 }]);
+
+        const side = play.game.carriers.find(({ road }) => road > at(62, 0))!;
+        play.give('unroad', side.road);
+        play.until(() => play.delivered() === 1);
+        expect(play.carrier(last - 1)).toBeDefined();
+        expect(play.stock('helper')).toBe(0);
+    });
+});
+
+describe('a ring of full flags', () => {
+    it('clears, and each extra good arrives once', () => {
+        const start = HOME + 2;
+        const roads = [
+            [start, EAST, EAST, EAST, EAST, EAST, EAST],
+            [start + 6, EAST, EAST, EAST, 2, 3, 2],
+            [at(64, 72), 3, 2, 3, WEST, WEST, WEST],
+            [at(67, 68), WEST, WEST, WEST, WEST, WEST, WEST],
+            [at(67, 62), 6, 5, 6, 5, 6, 5],
+        ];
+        const play = new Play().road(HOME, EAST, EAST).run(1);
+        const middles: number[] = [];
+
+        for (const [node, ...steps] of roads) {
+            play.road(node, ...steps).run(1);
+            const { carriers } = play.game;
+            middles.push(
+                carriers.find(
+                    ({ road }) => road !== HOME + 1 && !middles.includes(road),
+                )!.road,
+            );
+        }
+
+        const flags = roads.map(([node]) => node);
+        play.run(1500);
+        expect(play.refused).toEqual([]);
+
+        // At each flag eight goods of a kind of their own want to go the same
+        // way round, past the next flag to the one after it. Each carrier
+        // brings one more, so nobody finds room.
+        play.set((game) => {
+            const goodFrom = (i: number) => ({
+                kind: i,
+                target: flags[(i + 2) % 5],
+            });
+            game.goods = flags
+                .flatMap((at, i) =>
+                    Array.from({ length: FLAG_ROOM }, () => ({
+                        ...goodFrom(i),
+                        player: 0,
+                        at,
+                        since: game.tick,
+                        road: middles[i],
+                    })),
+                )
+                .sort((a, b) => a.at - b.at);
+            game.carriers = game.carriers.map((carrier) => {
+                const i = middles.indexOf(carrier.road);
+
+                return i === -1
+                    ? carrier
+                    : {
+                          ...carrier,
+                          load: goodFrom(i),
+                          goal: flags[(i + 1) % 5],
+                      };
+            });
+        });
+        let most = 0;
+        const count = () => flags.map((flag) => play.lying(flag).length);
+        play.until(() => {
+            most = Math.max(most, ...count());
+
+            return (
+                play.game.goods.length === 0 &&
+                play.game.carriers.every(({ load }) => load === null)
+            );
+        }).run(1000);
+
+        expect(most).toBeGreaterThan(FLAG_ROOM);
+        expect(Array.from(play.game.delivered[0].slice(0, 6))).toEqual([
+            9, 9, 9, 9, 9, 0,
+        ]);
+    });
+});
+
 describe('two players', () => {
     it('send goods at once, each on roads of their own', () => {
         const play = new Play()
@@ -829,6 +1220,31 @@ describe('the fingerprint', () => {
 
         expect(walk([1, 0, 2])).toBe(walk([0, 1, 2]));
         expect(walk([0, 2, 1])).toBe(walk([0, 1, 2]));
+    });
+
+    it('does not tell in which order goods for different roads are listed', () => {
+        const lie = (middles: number[]) =>
+            hash(
+                new Play()
+                    .road(HOME, ...Array<number>(6).fill(EAST))
+                    .run(1)
+                    .road(HOME, 2, 3)
+                    .run(300)
+                    .set((game) => {
+                        game.goods = middles.map((road) => ({
+                            player: 0,
+                            kind: 1,
+                            target: HOME + 6,
+                            at: HOME,
+                            since: 0,
+                            road,
+                        }));
+                    })
+                    .send(at(63, 60))
+                    .run(1).game,
+            );
+
+        expect(lie([at(62, 61), HOME + 3])).toBe(lie([HOME + 3, at(62, 61)]));
     });
 
     it('covers everything about carriers, goods, orders and deliveries', () => {

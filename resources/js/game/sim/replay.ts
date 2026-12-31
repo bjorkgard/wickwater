@@ -27,6 +27,9 @@ const send = (
     kind: KINDS.indexOf(kind),
 });
 
+/** The tick in which goods change their way. */
+export const REROUTED = 6510;
+
 /** One fixed game, played on the test valley of this size. */
 export const REPLAY: {
     seed: number;
@@ -80,6 +83,11 @@ export const REPLAY: {
         command(3600, 1, 15, 8761, 'road', [4, 4, 3, 4]),
         command(5000, 0, 1, 300),
         command(5000, 1, 1, 8200),
+        // A second way to the same flag. Four goods share the two, and then the
+        // old one goes, so what waits for it changes its way.
+        command(6000, 0, 18, 6841, 'road', [4, 3, 3, 3, 3, 2]),
+        ...[19, 20, 21, 22].map((seq) => send(6500, 0, seq, 7734, 'stone')),
+        command(REROUTED, 0, 23, 7096, 'unroad'),
         command(9999, 3, 1, 12_345),
         // Still waiting when the hash is taken.
         command(10_000, 0, 2, 4321),
@@ -92,4 +100,4 @@ export const REPLAY: {
  * The hash after `REPLAY.ticks`. Every browser must find the same number. It
  * changes only when a rule, the test valley or the map format is changed.
  */
-export const REPLAY_HASH = 2231201918;
+export const REPLAY_HASH = 1500380752;
