@@ -554,26 +554,47 @@ for (const { width, height, isPlanning } of [
             const first = table.getByRole('heading', { name: 'Goods' });
             const last = table.locator('dl > div').last();
 
+            const {
+                x,
+                y,
+                width: across,
+                height: tall,
+            } = (await table.boundingBox())!;
+            const session = await page.context().newCDPSession(page);
+            /** Moves a finger over this part of the table, down or up. */
+            const swipe = async (part: number) => {
+                const from = y + tall * (part > 0 ? 0.05 : 0.95);
+                const touch = (
+                    type: 'touchStart' | 'touchMove' | 'touchEnd',
+                    ...fingers: number[]
+                ) =>
+                    session.send('Input.dispatchTouchEvent', {
+                        type,
+                        touchPoints: fingers.map((fingerY) => ({
+                            x: x + across / 2,
+                            y: fingerY,
+                        })),
+                    });
+                await touch('touchStart', from);
+                await touch('touchMove', from + tall * part);
+                await touch('touchEnd');
+            };
+
             await page.keyboard.press('End');
             await patiently(last).toBeInViewport({ ratio: 1 });
+            // After a key, a swipe starts from where the last drawn frame stood.
+            await frames(page, 3);
+            await swipe(0.6);
+            await patiently(last).not.toBeInViewport({ ratio: 1 });
+            await swipe(-0.9);
+            await patiently(last).toBeInViewport({ ratio: 1 });
+
             await page.keyboard.press('Home');
             await patiently(first).toBeInViewport({ ratio: 1 });
-            // A swipe starts from where the last drawn frame stood.
             await frames(page, 3);
-
-            const box = (await table.boundingBox())!;
-            const session = await page.context().newCDPSession(page);
-            const swipe = (yDistance: number) =>
-                session.send('Input.synthesizeScrollGesture', {
-                    x: box.x + box.width / 2,
-                    y: box.y + box.height / 2,
-                    yDistance,
-                    gestureSourceType: 'touch',
-                    speed: 4000,
-                });
-            await swipe(-2000);
-            await patiently(last).toBeInViewport({ ratio: 1 });
-            await swipe(2000);
+            await swipe(-0.6);
+            await patiently(first).not.toBeInViewport({ ratio: 1 });
+            await swipe(0.9);
             await patiently(first).toBeInViewport({ ratio: 1 });
         });
     });
