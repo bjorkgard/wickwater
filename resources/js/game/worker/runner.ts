@@ -21,8 +21,21 @@ const MAX_CATCH_UP_TICKS = 5;
 const SLICE_MS = 8;
 const MS_BETWEEN_SNAPSHOTS = 50;
 
+/** One turn of a match. The server closes one every 200 ms. */
+const TICKS_PER_TURN = 2;
+/** More waiting turns than this mean that the engine is behind. */
+const MOST_WAITING = 3;
+/** In a match the hash is told each time this many ticks have run. */
+export const TICKS_PER_REPORT = 600;
+
 /** Pause, normal, or as fast as the computer can. */
 export type Speed = 0 | 1 | 'top';
+
+/** What the server lets everyone do next. The first one has number 1. */
+export interface Turn {
+    number: number;
+    commands: Omit<Command, 'tick'>[];
+}
 
 export type Request =
     | {
@@ -32,7 +45,11 @@ export type Request =
           /** Left out, it is the test valley. The grounds have one size only. */
           map?: 'grounds';
           paused?: boolean;
+          /** A match: ticks run only when their turn has come. */
+          inTurns?: boolean;
       }
+    /** They may come early, twice and in any order. */
+    | { type: 'turns'; turns: Turn[] }
     /** Without a tick, the command gets the next one. That is how clicks arrive. */
     | { type: 'command'; command: Omit<Command, 'tick'> & { tick?: number } }
     | { type: 'speed'; speed: Speed }
@@ -72,6 +89,11 @@ export class Runner {
     private lastSnapshotAt = -Infinity;
     private lastSnapshotTick = -1;
     private sent: Partial<Changes> = {};
+    /**
+     * Only in a match: the commands of turns that have not begun, by number. The
+     * hash covers the commands in the engine, so these wait outside.
+     */
+    private turns: Map<number, Turn['commands']> | null = null;
 
     constructor(
         private readonly now: () => number,
@@ -88,6 +110,7 @@ export class Runner {
                     : testValley(request.size),
             );
             this.lastSnapshotTick = -1;
+            this.turns = request.inTurns ? new Map() : null;
             this.setSpeed(request.paused ? 0 : 1);
             this.post({ type: 'ready', map: this.game.map });
 
@@ -101,6 +124,14 @@ export class Runner {
         }
 
         switch (request.type) {
+            case 'turns':
+                for (const { number, commands } of request.turns) {
+                    if ((number - 1) * TICKS_PER_TURN >= game.tick) {
+                        this.turns?.set(number, commands);
+                    }
+                }
+
+                break;
             case 'command': {
                 const command = {
                     ...request.command,
@@ -148,6 +179,8 @@ export class Runner {
 
         if (this.goal !== null || this.speed === 'top') {
             this.runSlice(game);
+        } else if (this.isBehind(game)) {
+            this.runTurns(game);
         } else if (this.speed === 1) {
             this.catchUp(game);
         }
@@ -175,7 +208,7 @@ export class Runner {
             this.lastSnapshotTick = tick;
         }
 
-        if (this.goal !== null || this.speed === 'top') {
+        if (this.goal !== null || this.speed === 'top' || this.isBehind(game)) {
             return 0;
         }
 
@@ -209,7 +242,11 @@ export class Runner {
     private catchUp(game: Game): void {
         const now = this.now();
 
-        for (let i = 0; i < MAX_CATCH_UP_TICKS && now >= this.nextTickAt; i++) {
+        for (
+            let i = 0;
+            i < MAX_CATCH_UP_TICKS && now >= this.nextTickAt && this.may(game);
+            i++
+        ) {
             this.step(game);
             this.nextTickAt += MS_PER_TICK;
         }
@@ -219,13 +256,60 @@ export class Runner {
         }
     }
 
+    /** Runs the turns that wait, until one is left to go on with. */
+    private runTurns(game: Game): void {
+        const end = this.now() + SLICE_MS;
+
+        while (this.turns!.size > 1 && this.may(game) && this.now() < end) {
+            this.step(game);
+        }
+    }
+
+    private isBehind(game: Game): boolean {
+        return (
+            this.turns !== null &&
+            this.turns.size > MOST_WAITING &&
+            this.may(game)
+        );
+    }
+
+    /** Whether the next tick may run. In a match, its turn must have come. */
+    private may({ tick }: Game): boolean {
+        return (
+            this.turns === null ||
+            tick % TICKS_PER_TURN !== 0 ||
+            this.turns.has(turnAt(tick))
+        );
+    }
+
     private step(game: Game): void {
+        const { tick } = game;
+
+        if (this.turns && tick % TICKS_PER_TURN === 0) {
+            // Whatever is refused here is refused in every browser.
+            for (const command of this.turns.get(turnAt(tick))!) {
+                enqueue(game, { ...command, tick });
+            }
+
+            this.turns.delete(turnAt(tick));
+        }
+
         for (const refused of step(game)) {
             this.post({ type: 'event', ...refused });
+        }
+
+        // Before the next turn is loaded, or the hash would depend on when it came.
+        if (this.turns && game.tick % TICKS_PER_REPORT === 0) {
+            this.postHash(game);
         }
     }
 
     private postHash(game: Game): void {
         this.post({ type: 'hash', tick: game.tick, hash: hash(game) });
     }
+}
+
+/** The number of the turn that begins at this tick. */
+function turnAt(tick: number): number {
+    return tick / TICKS_PER_TURN + 1;
 }

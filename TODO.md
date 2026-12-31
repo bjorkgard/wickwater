@@ -122,7 +122,7 @@ Current version: **0.2.0**
       Done when: a crowded road visibly speeds up after it gets its donkey.
 - [x] **0.3.9** Animate walking, carrying and waiting settlers.
       Done when: 1,000 moving settlers stay smooth on your computer.
-- [ ] **0.3.10** Prove online play early: two browsers, one shared map, turns sent through Reverb.
+- [x] **0.3.10** Prove online play early: two browsers, one shared map, turns sent through Reverb.
       Done when: both browsers have equal state hashes after 30 minutes of road building.
 
 ## 0.4.0 A working economy

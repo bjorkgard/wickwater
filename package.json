@@ -12,7 +12,8 @@
         "types:check": "tsc --noEmit",
         "test": "vp test run",
         "test:e2e": "playwright test --project=chromium",
-        "test:perf": "playwright test --project=visible"
+        "test:perf": "playwright test --project=visible",
+        "test:online": "playwright test --config=playwright.online.config.ts"
     },
     "dependencies": {
         "@inertiajs/react": "^3.0.0",

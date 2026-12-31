@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
-import { changeStock } from '../sim/engine';
+import { changeStock, createGame, enqueue, hash, step } from '../sim/engine';
 import { KINDS, startingStock } from '../sim/goods';
 import { flagOf } from '../sim/headquarters';
 import { TERRAIN } from '../sim/map';
 import { REPLAY, REPLAY_HASH } from '../sim/replay';
 import { isDonkeyRoad } from '../sim/roads';
 import { testValley } from '../sim/test-valley';
-import { Runner } from './runner';
-import type { Reply } from './runner';
+import { Runner, TICKS_PER_REPORT } from './runner';
+import type { Reply, Turn } from './runner';
 
 let time: number;
 /** How much time passes each time the runner looks at the clock. */
@@ -491,5 +491,190 @@ describe('runTo', () => {
         ]);
         letPass(500);
         expect(tick()).toBe(10);
+    });
+});
+
+describe('turns', () => {
+    /** The commands of the replay, in turns of 2 ticks. */
+    const turns = Array.from({ length: 650 }, (_, i): Turn => ({
+        number: i + 1,
+        commands: REPLAY.commands.filter(
+            ({ tick }) => Math.floor(tick / 2) === i,
+        ),
+    }));
+    // Both turns around the first hash have something to do.
+    turns[299].commands.push({ player: 0, seq: 90, type: 'mark', node: 299 });
+    turns[300].commands.push({ player: 1, seq: 91, type: 'mark', node: 300 });
+
+    const join = () =>
+        runner.receive({
+            type: 'start',
+            seed: REPLAY.seed,
+            size: REPLAY.size,
+            inTurns: true,
+        });
+    const hear = (...numbers: number[]) =>
+        runner.receive({
+            type: 'turns',
+            turns: numbers.map((number) => turns[number - 1]),
+        });
+    const count = (from: number, to: number) =>
+        Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+    /** The same game in the bare engine, with the hash after each 600 ticks. */
+    function expected(): { type: 'hash'; tick: number; hash: number }[] {
+        const game = createGame(REPLAY.seed, testValley(REPLAY.size));
+        const hashes = [];
+
+        for (const { commands } of turns) {
+            for (const command of commands) {
+                enqueue(game, { ...command, tick: game.tick });
+            }
+
+            step(game);
+            step(game);
+
+            if (game.tick % TICKS_PER_REPORT === 0) {
+                hashes.push({
+                    type: 'hash' as const,
+                    tick: game.tick,
+                    hash: hash(game),
+                });
+            }
+        }
+
+        return hashes;
+    }
+
+    it('run 2 ticks each, and nothing runs without one', () => {
+        join();
+        letPass(1000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(0);
+
+        hear(1);
+        letPass(1000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(2);
+
+        // The one between is missing.
+        hear(3);
+        letPass(1000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(2);
+
+        hear(2);
+        letPass(1000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(6);
+    });
+
+    it('run at normal speed when they come in time, also when they come twice', () => {
+        join();
+
+        for (const number of count(1, 50)) {
+            hear(number);
+
+            // In the middle of the turn too.
+            for (let i = 0; i < 4; i++) {
+                letPass(50);
+                hear(number);
+            }
+        }
+
+        const at = sent('snapshot').map(({ tick }) => tick);
+        expect(at.at(-1)).toBeGreaterThanOrEqual(98);
+        // Never two in one go.
+        expect(at).toEqual(at.map((_, i) => i));
+    });
+
+    it('catch up when they are far behind, and then go on at normal speed', () => {
+        join();
+        msPerLook = 0.5;
+        hear(...count(1, 500));
+        letPass(3000);
+        const reached = sent('snapshot').at(-1)!.tick;
+        expect(reached).toBeGreaterThanOrEqual(998);
+
+        for (const number of count(501, 510)) {
+            hear(number);
+            letPass(200);
+        }
+
+        const { tick } = sent('snapshot').at(-1)!;
+        expect(tick).toBeGreaterThanOrEqual(1014);
+        expect(tick).toBeLessThanOrEqual(1020);
+    });
+
+    it('stop at a missing one while they catch up', () => {
+        join();
+        hear(...count(1, 10), ...count(12, 20));
+        letPass(1000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(20);
+
+        hear(11);
+        letPass(1000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(40);
+    });
+
+    it('give the same hashes one by one, at once, early, twice and out of order', () => {
+        const ways: Record<string, () => void> = {
+            'one by one': () =>
+                count(1, 650).forEach((number) => {
+                    hear(number);
+                    letPass(200);
+                }),
+            'at once': () => hear(...count(1, 650)),
+            'early and twice': () => {
+                hear(...count(1, 299));
+                letPass(5000);
+                hear(301, 301, 302, 299);
+                letPass(5000);
+                hear(300, 1, 301);
+                letPass(5000);
+                hear(...count(290, 650), ...count(1, 650));
+            },
+            'out of order': () => {
+                for (let last = 650; last > 0; last -= 50) {
+                    hear(...count(last - 49, last).reverse());
+                    letPass(100);
+                }
+            },
+        };
+        const wanted = expected();
+        expect(wanted.map(({ tick }) => tick)).toEqual([600, 1200]);
+
+        for (const [way, play] of Object.entries(ways)) {
+            replies = [];
+            join();
+            play();
+            letPass(200_000);
+
+            expect(sent('hash'), way).toEqual(wanted);
+            expect(sent('refused'), way).toEqual([]);
+        }
+    });
+
+    it('take the hash before the next turn is known to the engine', () => {
+        const wanted = expected()[0];
+        join();
+        hear(...count(1, 300));
+        letPass(100_000);
+        expect(sent('hash')).toEqual([wanted]);
+
+        // Asked for by hand, while the next turn waits outside.
+        hear(302);
+        runner.receive({ type: 'hash' });
+        expect(sent('hash')).toEqual([wanted, wanted]);
+    });
+
+    it('are forgotten at a new start', () => {
+        join();
+        hear(...count(1, 3), 5);
+        letPass(1000);
+        join();
+        letPass(1000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(0);
+
+        // The fifth has to come again.
+        hear(...count(1, 4));
+        letPass(2000);
+        expect(sent('snapshot').at(-1)!.tick).toBe(8);
     });
 });

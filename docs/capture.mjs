@@ -2,9 +2,17 @@
 // `node docs/capture.mjs romans settlers` only those two.
 // Needs PHP, Playwright's Chromium, a real GPU and the internet (fonts, three.js, scans).
 // The game shots also need a fresh `npm run build`.
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
+import {
+    env as onlineEnv,
+    moveView,
+    openMatch,
+    port as onlinePort,
+    prepare,
+    startMatch,
+} from '../tests/e2e/online.mjs';
 
 // view: the name of a place button on the sample page. lit: the old beacon burns.
 const SHOTS = [
@@ -29,7 +37,9 @@ const GAME_SHOTS = [
     { file: 'game-carriers', query: '', carriers: true },
     { file: 'game-busy-road', query: '', busy: true },
 ];
-const ALL = [...SHOTS, ...GAME_SHOTS].map((shot) => shot.file);
+// Two players in one match, each in a browser of their own.
+const ONLINE = 'game-online';
+const ALL = [...[...SHOTS, ...GAME_SHOTS].map((shot) => shot.file), ONLINE];
 
 const named = process.argv.slice(2);
 const unknown = named.filter((name) => !ALL.includes(name));
@@ -48,31 +58,166 @@ const URL = 'http://127.0.0.1:8013/art-direction-sample.html';
 const GAME = 'http://127.0.0.1:8014/world';
 const OUT = 'docs/images';
 
+const ROUTER =
+    '../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php';
+
 const servers = [];
 let browser;
 
-/** Waits for our own server to say it started, so a busy port fails here. */
-function serve(port, folder, ...router) {
-    const server = spawn('php', ['-S', `127.0.0.1:${port}`, ...router], {
-        cwd: folder,
-        stdio: ['ignore', 'ignore', 'pipe'],
-        // The game page needs no database for a visitor.
-        env: { ...process.env, SESSION_DRIVER: 'array', CACHE_STORE: 'array' },
+/** Waits for our own program to say it started, so a busy port fails here. */
+function start(args, says, cwd, env) {
+    const server = spawn('php', args, {
+        cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, ...env },
     });
     servers.push(server);
 
     return new Promise((resolve, reject) => {
         let log = '';
-        server.on('error', reject);
-        server.on('exit', () => reject(new Error(`php -S stopped: ${log}`)));
-        server.stderr.on('data', (data) => {
+        const listen = (data) => {
             log += data;
 
-            if (log.includes('started')) {
-                resolve();
+            if (log.includes(says)) {
+                resolve(server);
             }
-        });
+        };
+        server.on('error', reject);
+        server.on('exit', () =>
+            reject(new Error(`php ${args.join(' ')} stopped: ${log}`)),
+        );
+        server.stdout.on('data', listen);
+        server.stderr.on('data', listen);
     });
+}
+
+/** The game page needs no database for a visitor. */
+function serve(
+    port,
+    folder,
+    router = [],
+    env = { SESSION_DRIVER: 'array', CACHE_STORE: 'array' },
+) {
+    return start(
+        ['-S', `127.0.0.1:${port}`, ...router],
+        'started',
+        folder,
+        env,
+    );
+}
+
+/** What each player builds: from which own flag, counted from the north, and how. */
+const ONLINE_ROADS = [
+    [
+        [1, 'South-west', 'South-east', 'South-west', 'South-east'],
+        [2, 'West', 'West', 'South-west'],
+    ],
+    [
+        [1, 'North-east', 'North-east', 'North-west'],
+        [1, 'East', 'East', 'North-east'],
+    ],
+];
+
+/** Meters from the flag of each headquarters to the place that both look at. */
+const TO_THE_SAME_PLACE = [
+    { east: -4, south: 22 },
+    { east: -2, south: -30 },
+];
+
+/** Both build towards each other, and look at the same land at the same tick. */
+async function takeOnline(watch) {
+    execSync(prepare, { env: { ...process.env, ...onlineEnv } });
+    await serve(onlinePort, 'public', [ROUTER], onlineEnv);
+    await start(['artisan', 'reverb:start'], 'Starting server', '.', {
+        ...onlineEnv,
+        CACHE_STORE: 'array',
+    });
+    const match = startMatch(1);
+    const pages = [];
+
+    for (const player of [0, 1]) {
+        const context = await browser.newContext({
+            viewport: { width: 796, height: 900 },
+            // The view stops at once, so the arrow keys are exact.
+            reducedMotion: 'reduce',
+        });
+        const page = await context.newPage();
+        watch(page);
+        await openMatch(page, match, player);
+        pages.push(page);
+    }
+
+    const clock = spawn('php', ['artisan', 'match:run', String(match)], {
+        env: { ...process.env, ...onlineEnv },
+        stdio: 'ignore',
+    });
+    servers.push(clock);
+
+    for (const [player, page] of pages.entries()) {
+        const press = (name) =>
+            page.getByRole('button', { name, exact: true }).press('Enter');
+        const flag = (i, count) =>
+            page.getByRole('button', {
+                name: `Build a road from flag ${i} of ${count}`,
+            });
+
+        for (const [i, [from, ...steps]] of ONLINE_ROADS[player].entries()) {
+            await flag(from, i + 1).press('Enter');
+
+            for (const step of steps) {
+                await press(step);
+            }
+
+            await press('Build');
+            // The new flag is picked when the turn with it has come.
+            await flag(1, i + 2).waitFor({ state: 'attached' });
+            await page.waitForTimeout(1000);
+
+            for (let sent = 0; sent < 4; sent++) {
+                await press('Send here');
+            }
+        }
+
+        // The headquarters of the first player is north of all else, the other south.
+        await flag(player === 0 ? 1 : 3, 3).focus();
+        await page.waitForTimeout(500);
+        await moveView(page, TO_THE_SAME_PLACE[player]);
+        await page.locator('canvas').blur();
+        await page.mouse.move(398, 895);
+    }
+
+    // Until carriers walk with goods on both sides. Then the clock stops.
+    await pages[0].waitForTimeout(15_000);
+    clock.kill();
+    await pages[0].waitForTimeout(5000);
+    const ticks = await Promise.all(
+        pages.map((page) => page.getByTestId('tick').innerText()),
+    );
+
+    if (ticks[0] !== ticks[1]) {
+        throw new Error(`The pages stand at ticks ${ticks.join(' and ')}`);
+    }
+
+    const sides = [];
+
+    for (const page of pages) {
+        // The clock has stopped, so both say that they wait.
+        const image = await page
+            .locator('canvas')
+            .screenshot({ style: '[role=status] { visibility: hidden }' });
+        sides.push(
+            `<img src="data:image/png;base64,${image.toString('base64')}">`,
+        );
+    }
+
+    const both = await browser.newPage({
+        viewport: { width: 1600, height: 900 },
+    });
+    await both.setContent(
+        `<body style="margin:0"><div style="display:flex;gap:8px;background:#fff">${sides.join('')}</div>`,
+    );
+
+    return both.locator('div').screenshot({ type: 'jpeg', quality: 85 });
 }
 
 try {
@@ -80,21 +225,24 @@ try {
         channel: 'chromium',
         args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'],
     });
+    const errors = [];
+    const watch = (page) => {
+        page.on('pageerror', (error) => errors.push(error.message));
+        // The page only warns when a scan fails to load, and shows a message when the 3D view cannot start.
+        page.on('console', (message) => {
+            if (
+                message.text().startsWith('no scan') ||
+                (message.type() === 'error' &&
+                    !message.text().startsWith('Failed to load resource'))
+            ) {
+                errors.push(message.text());
+            }
+        });
+    };
     const page = await browser.newPage({
         viewport: { width: 1600, height: 900 },
     });
-    const errors = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    // The page only warns when a scan fails to load, and shows a message when the 3D view cannot start.
-    page.on('console', (message) => {
-        if (
-            message.text().startsWith('no scan') ||
-            (message.type() === 'error' &&
-                !message.text().startsWith('Failed to load resource'))
-        ) {
-            errors.push(message.text());
-        }
-    });
+    watch(page);
 
     const images = [];
 
@@ -149,11 +297,7 @@ try {
 
     // The game itself. The buttons under it are left out.
     if (gameShots.length) {
-        await serve(
-            8014,
-            'public',
-            '../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php',
-        );
+        await serve(8014, 'public', [ROUTER]);
     }
 
     for (const {
@@ -343,6 +487,10 @@ try {
                 .locator('canvas')
                 .screenshot({ type: 'jpeg', quality: 85 }),
         ]);
+    }
+
+    if (wanted(ONLINE)) {
+        images.push([`${OUT}/${ONLINE}.jpg`, await takeOnline(watch)]);
     }
 
     if (errors.length) {

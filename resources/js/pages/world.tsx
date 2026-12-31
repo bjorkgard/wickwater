@@ -3,6 +3,8 @@ import { ArrowRight, TriangleAlert } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { joinMatch } from '@/game/net/match';
+import type { Match, Seat } from '@/game/net/match';
 import type { PickedBy } from '@/game/render/picking';
 import type { WorldView } from '@/game/render/world-view';
 import { staffing } from '@/game/sim/carriers';
@@ -14,6 +16,7 @@ import { flagOf, headquartersAt } from '@/game/sim/headquarters';
 import { neighbour } from '@/game/sim/map';
 import type { GameMap } from '@/game/sim/map';
 import {
+    endOf,
     findRoad,
     flagRefusal,
     roadOwner,
@@ -22,6 +25,7 @@ import {
 import type { Flags, Network, Roads, RuleRefusal } from '@/game/sim/roads';
 import { openSim } from '@/game/worker/client';
 import type { Sim } from '@/game/worker/client';
+import { TICKS_PER_REPORT } from '@/game/worker/runner';
 import type { Snapshot, Speed } from '@/game/worker/runner';
 import { cn } from '@/lib/utils';
 
@@ -43,8 +47,6 @@ const SPEEDS: { label: string; speed: Speed }[] = [
 ];
 
 const SEED = 1;
-/** Until players exist, the visitor is the first one. */
-const PLAYER = 0;
 
 /** The one main action. */
 const LIT = 'bg-wick text-soot hover:bg-wick';
@@ -126,28 +128,43 @@ type PictureState =
     | { is: 'lost' };
 
 export default function World() {
-    const query = usePage().url.split('?')[1];
-    const asked = new URLSearchParams(query);
+    const { url, props } = usePage<{ match?: Match }>();
+    const { match } = props;
+    const asked = new URLSearchParams(url.split('?')[1]);
     const world: Choice =
-        asked.get('map') === GROUNDS.name
+        !match && asked.get('map') === GROUNDS.name
             ? GROUNDS
-            : (SIZES.find((known) => known.name === asked.get('size')) ??
-              SIZES[0]);
+            : (SIZES.find((known) =>
+                  match
+                      ? known.nodes === match.size
+                      : known.name === asked.get('size'),
+              ) ?? SIZES[0]);
 
     return (
         <>
             <Head title="The valley" />
             {/* Nothing may carry over to another world. */}
-            <Valley key={world.name} world={world} />
+            <Valley
+                key={match ? `match ${match.id}` : world.name}
+                world={world}
+                match={match}
+            />
         </>
     );
 }
 
-function Valley({ world }: { world: Choice }) {
+function Valley({ world, match }: { world: Choice; match?: Match }) {
+    /** Outside a match, the visitor is the first player. */
+    const player = match?.player ?? 0;
     const frameRef = useRef<HTMLDivElement>(null);
     const spotRef = useRef<HTMLDivElement>(null);
     const simRef = useRef<Sim>(null);
-    /** Every command so far. Its place in the list is its seq. */
+    /** Only in a match. */
+    const seatRef = useRef<Seat>(null);
+    /**
+     * Every command so far. Its place in the list is its seq. In a match the
+     * server gives the seq, so there are holes.
+     */
     const ordered = useRef<{ type: Command['type']; shownAt: number }[]>([]);
     const lastClick = useRef(-Infinity);
     const [map, setMap] = useState<GameMap | null>(null);
@@ -169,17 +186,20 @@ function Valley({ world }: { world: Choice }) {
     const [speed, setSpeed] = useState<Speed>(1);
     const [fingerprint, setFingerprint] = useState('');
     const [hasFailed, setHasFailed] = useState(false);
+    /** In a match: the next turn is late, and the last order was not sent. */
+    const [isWaiting, setIsWaiting] = useState(false);
+    const [isUnsent, setIsUnsent] = useState(false);
     const [picture, setPicture] = useState<WorldView | null>(null);
     const [pictureState, setPictureState] = useState<PictureState>({
         is: 'opening',
     });
     const [attempt, setAttempt] = useState(0);
 
-    const picked = snapshot?.marks[PLAYER] ?? -1;
+    const picked = snapshot?.marks[player] ?? -1;
     const network = map && flags && roads ? { map, flags, roads } : null;
     const road =
         network && plan
-            ? findRoad(network, PLAYER, plan.start, plan.end)
+            ? findRoad(network, player, plan.start, plan.end)
             : null;
 
     /** A refusal of the command is shown while the node `shownAt` is picked. */
@@ -192,11 +212,19 @@ function Valley({ world }: { world: Choice }) {
             shownAt = node,
         }: { steps?: number[]; kind?: number; shownAt?: number } = {},
     ) => {
-        const seq = ordered.current.push({ type, shownAt }) - 1;
         setRefused(null);
+
+        if (seatRef.current) {
+            // Nothing happens here until it comes back in a turn.
+            seatRef.current.send({ type, node, steps, kind });
+
+            return;
+        }
+
+        const seq = ordered.current.push({ type, shownAt }) - 1;
         simRef.current?.send({
             type: 'command',
-            command: { player: PLAYER, seq, type, node, steps, kind },
+            command: { player, seq, type, node, steps, kind },
         });
     };
 
@@ -215,7 +243,7 @@ function Valley({ world }: { world: Choice }) {
             return;
         }
 
-        const found = findRoad(network, PLAYER, plan.start, end);
+        const found = findRoad(network, player, plan.start, end);
 
         if ('steps' in found) {
             order('road', plan.start, { steps: found.steps, shownAt: end });
@@ -293,7 +321,7 @@ function Valley({ world }: { world: Choice }) {
 
                     break;
                 case 'event':
-                    if (reply.player === PLAYER) {
+                    if (reply.player === player) {
                         const { type, shownAt } = ordered.current[reply.seq];
                         const words = type === 'road' ? WHY_NO_ROAD : WHY_NOT;
                         setRefused({
@@ -305,9 +333,15 @@ function Valley({ world }: { world: Choice }) {
                     break;
                 case 'hash':
                     setFingerprint(`${reply.hash} at tick ${reply.tick}`);
+
+                    if (reply.tick > 0 && reply.tick % TICKS_PER_REPORT === 0) {
+                        seatRef.current?.report(reply.tick, reply.hash);
+                    }
+
                     break;
                 case 'failed':
                     sim.stop();
+                    seatRef.current?.leave();
                     setHasFailed(true);
                     break;
             }
@@ -315,13 +349,41 @@ function Valley({ world }: { world: Choice }) {
         simRef.current = sim;
         sim.send({
             type: 'start',
-            seed: SEED,
+            seed: match?.seed ?? SEED,
             size: world.nodes,
             map: world.name === GROUNDS.name ? GROUNDS.name : undefined,
+            inTurns: match !== undefined,
         });
 
-        return () => sim.stop();
-    }, [world]);
+        if (match) {
+            seatRef.current = joinMatch(match, {
+                onTurns: (turns) => {
+                    for (const command of turns.flatMap((t) => t.commands)) {
+                        const { type, node, steps } = command;
+
+                        if (command.player === player) {
+                            ordered.current[command.seq] = {
+                                type,
+                                shownAt: steps
+                                    ? endOf(match.size, node, steps)
+                                    : node,
+                            };
+                        }
+                    }
+
+                    sim.send({ type: 'turns', turns });
+                },
+                onWaiting: setIsWaiting,
+                onSent: (isSent) => setIsUnsent(!isSent),
+            });
+        }
+
+        return () => {
+            sim.stop();
+            seatRef.current?.leave();
+            seatRef.current = null;
+        };
+    }, [world, match, player]);
 
     useEffect(() => {
         const frame = frameRef.current;
@@ -382,6 +444,10 @@ function Valley({ world }: { world: Choice }) {
                 if (isGone) {
                     opened.dispose();
                 } else {
+                    if (match) {
+                        opened.lookAt(map.starts[player]);
+                    }
+
                     setPicture(opened);
 
                     if (!isLost) {
@@ -406,7 +472,7 @@ function Valley({ world }: { world: Choice }) {
             canvas.remove();
             setPicture(null);
         };
-    }, [map, attempt, hasFailed, world]);
+    }, [map, attempt, hasFailed, world, match, player]);
 
     useEffect(() => {
         if (picture && snapshot) {
@@ -488,6 +554,9 @@ function Valley({ world }: { world: Choice }) {
                 ) : (
                     <PictureNotice state={pictureState} onRetry={tryAgain} />
                 )}
+                {!hasFailed && (isWaiting || isUnsent) && (
+                    <MatchNotice isUnsent={isUnsent} />
+                )}
             </div>
             <section
                 aria-label="Test controls"
@@ -505,6 +574,7 @@ function Valley({ world }: { world: Choice }) {
                     {network && isOpen && !plan && (
                         <SpotActions
                             network={network}
+                            player={player}
                             carriers={carriers ?? []}
                             node={picked}
                             refused={
@@ -520,8 +590,9 @@ function Valley({ world }: { world: Choice }) {
                     {network && isOpen && !plan && stocks && (
                         <SendGoods
                             network={network}
+                            player={player}
                             node={picked}
-                            stock={stocks[PLAYER]}
+                            stock={stocks[player]}
                             onSend={(kind) => order('send', picked, { kind })}
                         />
                     )}
@@ -553,29 +624,31 @@ function Valley({ world }: { world: Choice }) {
                         />
                     )}
                 </div>
-                <div
-                    role="group"
-                    aria-label="Speed"
-                    className="flex flex-wrap gap-3"
-                >
-                    {SPEEDS.map((choice) => (
-                        <QuietButton
-                            key={choice.label}
-                            aria-pressed={speed === choice.speed}
-                            disabled={hasFailed}
-                            onClick={() => changeSpeed(choice.speed)}
-                        >
-                            {choice.label}
-                        </QuietButton>
-                    ))}
-                </div>
+                {!match && (
+                    <div
+                        role="group"
+                        aria-label="Speed"
+                        className="flex flex-wrap gap-3"
+                    >
+                        {SPEEDS.map((choice) => (
+                            <QuietButton
+                                key={choice.label}
+                                aria-pressed={speed === choice.speed}
+                                disabled={hasFailed}
+                                onClick={() => changeSpeed(choice.speed)}
+                            >
+                                {choice.label}
+                            </QuietButton>
+                        ))}
+                    </div>
+                )}
                 <QuietButton
                     disabled={hasFailed}
                     onClick={() => simRef.current?.send({ type: 'hash' })}
                 >
                     Read fingerprint
                 </QuietButton>
-                {stocks && !hasFailed && <StockTable stock={stocks[PLAYER]} />}
+                {stocks && !hasFailed && <StockTable stock={stocks[player]} />}
                 <dl className="flex flex-wrap gap-x-6 gap-y-1 tabular-nums">
                     <Fact name="Map">
                         {world.label}, {world.nodes} by {world.nodes}
@@ -593,12 +666,13 @@ function Valley({ world }: { world: Choice }) {
                         {picked === -1 ? 'None' : picked}
                     </Fact>
                     <Fact name="Delivered">
-                        {delivered?.[PLAYER].reduce((a, b) => a + b) ?? 0}
+                        {delivered?.[player].reduce((a, b) => a + b) ?? 0}
                     </Fact>
                 </dl>
                 {flags && isOpen && !plan && (
                     <OwnFlags
                         flags={flags}
+                        player={player}
                         onReach={(node) => {
                             order('mark', node);
                             picture?.lookAt(node);
@@ -614,6 +688,7 @@ function Valley({ world }: { world: Choice }) {
 /** What can be done at the picked node, or why nothing can. */
 function SpotActions({
     network,
+    player,
     carriers,
     node,
     refused,
@@ -622,6 +697,7 @@ function SpotActions({
     onPlan,
 }: {
     network: Network;
+    player: number;
     carriers: Carrier[];
     node: number;
     refused: string | null;
@@ -638,7 +714,7 @@ function SpotActions({
     if (owner !== -1) {
         return (
             <p role="status">
-                {owner === PLAYER
+                {owner === player
                     ? 'Your headquarters'
                     : 'The headquarters of another player'}
             </p>
@@ -647,9 +723,9 @@ function SpotActions({
 
     const hasFlag = network.flags[node] !== -1;
     const reason = hasFlag
-        ? unflagRefusal(network, PLAYER, node)
-        : flagRefusal(network, PLAYER, node);
-    const isRoad = roadOwner(network, node) === PLAYER;
+        ? unflagRefusal(network, player, node)
+        : flagRefusal(network, player, node);
+    const isRoad = roadOwner(network, node) === player;
     const staff = isRoad ? staffing(network, carriers, node) : 'staffed';
     const says = staff === 'staffed' ? null : ROAD_SAYS[staff];
 
@@ -667,7 +743,7 @@ function SpotActions({
                     {hasFlag ? 'Remove flag' : 'Place flag'}
                 </QuietButton>
             )}
-            {network.flags[node] === PLAYER && (
+            {network.flags[node] === player && (
                 <QuietButton
                     className={LIT}
                     onClick={(event) => {
@@ -706,11 +782,13 @@ function SpotActions({
 /** At an own flag: orders goods for it from the headquarters. */
 function SendGoods({
     network: { map, flags },
+    player,
     node,
     stock,
     onSend,
 }: {
     network: Network;
+    player: number;
     node: number;
     stock: Stock;
     onSend: (kind: number) => void;
@@ -718,8 +796,8 @@ function SendGoods({
     const [kind, setKind] = useState(KINDS.indexOf('boards'));
 
     if (
-        flags[node] !== PLAYER ||
-        node === flagOf(map.size, map.starts[PLAYER])
+        flags[node] !== player ||
+        node === flagOf(map.size, map.starts[player])
     ) {
         return null;
     }
@@ -887,14 +965,16 @@ function StockTable({ stock }: { stock: Stock }) {
  */
 function OwnFlags({
     flags,
+    player,
     onReach,
     onPlan,
 }: {
     flags: Flags;
+    player: number;
     onReach: (node: number) => void;
     onPlan: (node: number) => void;
 }) {
-    const nodes = [...flags.keys()].filter((node) => flags[node] === PLAYER);
+    const nodes = [...flags.keys()].filter((node) => flags[node] === player);
 
     return nodes.map((node, i) => (
         <QuietButton
@@ -962,6 +1042,20 @@ function PictureNotice({
         case 'open':
             return null;
     }
+}
+
+/** At the top of the picture, so the valley can be seen and clicked. */
+function MatchNotice({ isUnsent }: { isUnsent: boolean }) {
+    return (
+        <p
+            role={isUnsent ? 'alert' : 'status'}
+            className="pointer-events-none absolute inset-x-4 top-4 mx-auto w-fit rounded-[6px] border-t border-shallows bg-glaze px-4 py-3"
+        >
+            {isUnsent
+                ? 'That could not be sent. Try again.'
+                : 'Waiting for the other players'}
+        </p>
+    );
 }
 
 function Notice({

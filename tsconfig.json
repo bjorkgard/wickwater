@@ -117,6 +117,7 @@
         "resources/js/**/*.d.ts",
         "resources/js/**/*.tsx",
         "tests/e2e/**/*.ts",
-        "playwright.config.ts"
+        "playwright.config.ts",
+        "playwright.online.config.ts"
     ]
 }
